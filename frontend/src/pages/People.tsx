@@ -1,9 +1,11 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { LayoutGrid, List } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 import { api, ApiError, useApi, useCan, useSave, useStructure, type FieldType, type Source, type StructureKind } from '../api'
 import { ago, formatDate, parseMoney, plural, STATUS, STATUS_FILTER, STATUS_INPUT, statusTone, today } from '../format'
+import { Avatar } from '../botany'
 import { Button, Empty, ErrorNote, Input, Loaded, PageHead, Select, Status } from '../ui'
 
 interface Row { id: string; fullName: string; status: string; hiredOn: string | null; department: string | null; unit: string | null; position: string | null; conflicts: number; sources: number; updatedAt: string; missing: string }
@@ -31,6 +33,8 @@ export function People() {
   const path = '/people?' + params
   const query = useQuery({ queryKey: [path], queryFn: () => api<{ items: Row[]; total: number }>('GET', path), placeholderData: keepPreviousData })
   const page = Number(params.get('page') ?? 0)
+  const [cards, setCards] = useState(localStorage.getItem('nexus-pessoas') === 'cartoes')
+  const show = (value: boolean) => { setCards(value); localStorage.setItem('nexus-pessoas', value ? 'cartoes' : 'tabela') }
   const filtered = [...params.keys()].some((k) => k !== 'page')
   const options = (kind: StructureKind): [string, string][] => structure.data?.[kind].map((i) => [i.id, i.name]) ?? []
 
@@ -57,14 +61,21 @@ export function People() {
           </Empty>
         ) : (
           <>
-            <p className="count">{plural(total, 'colaborador', 'colaboradores')}</p>
-            <div className="table-wrap">
+            <div className="count-line"><p className="count">{plural(total, 'colaborador', 'colaboradores')}</p>
+              <div className="views" role="group" aria-label="Como mostrar"><button type="button" aria-pressed={!cards} onClick={() => show(false)}><List size={16} aria-hidden="true" />Tabela</button><button type="button" aria-pressed={cards} onClick={() => show(true)}><LayoutGrid size={16} aria-hidden="true" />Cartões</button></div></div>
+            {cards ? (
+              <ul className="people">{items.map((r) => (
+                <li key={r.id}><Link to={'/pessoas/' + r.id}>
+                  <Avatar id={r.id} name={r.fullName} large /><Status tone={statusTone(r.status)}>{STATUS[r.status]}</Status>
+                  <span><b>{r.fullName}</b><small>{r.position ?? 'Cargo não informado'}</small><small>{[r.department, r.unit].filter(Boolean).join(', ') || 'Sem lotação'}</small>{r.conflicts > 0 && <small className="late">{plural(r.conflicts, 'divergência', 'divergências')}</small>}{params.get('incomplete') === 'true' && r.missing && <small className="late">Falta: {r.missing}</small>}</span>
+                </Link></li>))}</ul>
+            ) : <div className="table-wrap">
               <table>
                 <thead><tr><th>Nome</th><th>Departamento</th><th>Unidade</th><th>Admissão</th><th>Situação</th><th>Fontes</th><th>Atualizado</th></tr></thead>
                 <tbody>
                   {items.map((r) => (
                     <tr key={r.id}>
-                      <td><Link to={'/pessoas/' + r.id}><b>{r.fullName}</b></Link><small>{r.position ?? 'Cargo não informado'}</small>{params.get('incomplete') === 'true' && r.missing && <small className="late">Falta: {r.missing}</small>}</td>
+                      <td><div className="named"><Avatar id={r.id} name={r.fullName} /><div><Link to={'/pessoas/' + r.id}><b>{r.fullName}</b></Link><small>{r.position ?? 'Cargo não informado'}</small>{params.get('incomplete') === 'true' && r.missing && <small className="late">Falta: {r.missing}</small>}</div></div></td>
                       <td>{r.department ?? '—'}</td><td>{r.unit ?? '—'}</td><td>{r.hiredOn ? formatDate(r.hiredOn) : '—'}</td>
                       <td><Status tone={statusTone(r.status)}>{STATUS[r.status]}</Status></td>
                       <td>{r.sources} {r.conflicts > 0 && <Status tone="warn">{plural(r.conflicts, 'divergência', 'divergências')}</Status>}</td>
@@ -73,7 +84,7 @@ export function People() {
                   ))}
                 </tbody>
               </table>
-            </div>
+            </div>}
             {total > PAGE && (
               <nav className="pager" aria-label="Páginas">
                 <Button disabled={page === 0} onClick={() => set('page', page > 1 ? String(page - 1) : '')}>Anterior</Button>

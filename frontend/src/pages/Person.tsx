@@ -1,3 +1,4 @@
+import { Avatar } from '../botany'
 import { useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { Link, useParams } from 'react-router'
@@ -38,7 +39,7 @@ function Detail({ person }: { person: Person }) {
   return (
     <>
       <Link className="back" to="/pessoas">← Pessoas</Link>
-      <PageHead title={person.fullName} lead={<><Status tone={statusTone(person.status)}>{STATUS[person.status]}</Status> Atualizado {ago(person.updatedAt)}</>}>
+      <PageHead title={person.fullName} mark={!gone && <Avatar id={person.id} name={person.fullName} large />} lead={<><Status tone={statusTone(person.status)}>{STATUS[person.status]}</Status> Atualizado {ago(person.updatedAt)}</>}>
         {can('PEOPLE_SENSITIVE') && hasSensitive && (revealed
           ? <Button onClick={() => setRevealed(undefined)}>Ocultar dados sensíveis</Button>
           : <Button busy={reveal.isPending} onClick={() => reveal.mutate(undefined)} title="A consulta fica registrada na auditoria">Mostrar dados sensíveis</Button>)}

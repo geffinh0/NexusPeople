@@ -1,10 +1,14 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { Kanban, List } from 'lucide-react'
 import { useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { api, ApiError, useApi, useCan, useSave } from '../api'
 import { ago, formatDate, formatDateTime, plural, today } from '../format'
 import { Button, CheckList, Dialog, Empty, ErrorNote, Field, Input, Loaded, PageHead, Select, Status } from '../ui'
+import { Avatar } from '../botany'
+import { Count } from '../motion'
+import { TaskBoard } from './TaskBoard'
 import { DocumentsPanel, useCategories } from './Documents'
 import { PersonPicker } from './People'
 
@@ -29,7 +33,7 @@ interface Template { id: string; name: string; description: string; active: bool
 interface User { id: string; name: string; decides: boolean }
 interface Said { kind: string; body: string; actor: string; createdAt: string }
 
-const STATE: Record<string, string> = { TODO: 'Não iniciada', DOING: 'Em andamento', WAITING: 'Aguardando terceiros', REVIEW: 'Em revisão', DONE: 'Concluída', CANCELLED: 'Cancelada' }
+export const STATE: Record<string, string> = { TODO: 'Não iniciada', DOING: 'Em andamento', WAITING: 'Aguardando terceiros', REVIEW: 'Em revisão', DONE: 'Concluída', CANCELLED: 'Cancelada' }
 const PRIORITY: Record<string, string> = { LOW: 'Baixa', NORMAL: 'Normal', HIGH: 'Alta', URGENT: 'Urgente' }
 const RECURRENCE: Record<string, string> = { NONE: 'Não se repete', WEEKLY: 'Toda semana', MONTHLY: 'Todo mês', YEARLY: 'Todo ano' }
 const PROCESS: Record<string, string> = { OPEN: 'Em andamento', DONE: 'Concluído', REJECTED: 'Recusado', CANCELLED: 'Cancelado' }
@@ -38,7 +42,7 @@ const EVENT: Record<string, string> = { CREATED: 'criou a tarefa', EDITED: 'alte
 const useUsers = () => useApi<User[]>('/tasks/people')
 const tone = (t: TaskRow) => (t.decision === 'REJECTED' || t.overdue ? 'warn' : t.status === 'DONE' ? 'ok' : t.status === 'DOING' || t.status === 'REVIEW' ? 'ok' : 'off')
 const label = (t: TaskRow) => (t.decision === 'APPROVED' ? 'Aprovada' : t.decision === 'REJECTED' ? 'Recusada' : t.blocked && t.status === 'TODO' ? 'Espera aprovação' : STATE[t.status])
-const Due = ({ t }: { t: Pick<TaskRow, 'dueOn' | 'overdue'> }) => t.dueOn ? <span className={t.overdue ? 'late' : ''}>{formatDate(t.dueOn)}{t.overdue && ' · atrasada'}</span> : <>Sem prazo</>
+export const Due = ({ t }: { t: Pick<TaskRow, 'dueOn' | 'overdue'> }) => t.dueOn ? <span className={t.overdue ? 'late' : ''}>{formatDate(t.dueOn)}{t.overdue && ' · atrasada'}</span> : <>Sem prazo</>
 
 export function TaskTable({ items }: { items: TaskRow[] }) {
   return (
@@ -49,7 +53,7 @@ export function TaskTable({ items }: { items: TaskRow[] }) {
           {items.map((t) => (
             <tr key={t.id}>
               <td><Link to={'/tarefas/' + t.id}><b>{t.title}</b></Link><small>{[t.process, t.employee, t.items > 0 && `${t.itemsDone} de ${t.items} subtarefas`].filter(Boolean).join(' · ')}</small></td>
-              <td>{t.assignee ?? 'Ninguém'}</td><td><Due t={t} /></td>
+              <td>{t.assignee ? <span className="named"><Avatar id={t.assigneeId!} name={t.assignee} />{t.assignee}</span> : 'Ninguém'}</td><td><Due t={t} /></td>
               <td>{t.priority === 'HIGH' || t.priority === 'URGENT' ? <Status tone="warn">{PRIORITY[t.priority]}</Status> : PRIORITY[t.priority]}</td>
               <td><Status tone={tone(t)}>{label(t)}</Status></td>
             </tr>
@@ -64,10 +68,12 @@ export function Tasks() {
   const can = useCan()
   const users = useUsers()
   const [params, setParams] = useSearchParams()
-  const [adding, setAdding] = useState(false)
+  const [adding, setAdding] = useState(params.get('nova') === 'sim')
+  const [board, setBoard] = useState(localStorage.getItem('nexus-tarefas') === 'quadro')
+  const show = (value: boolean) => { setBoard(value); localStorage.setItem('nexus-tarefas', value ? 'quadro' : 'lista') }
   const navigate = useNavigate()
   const set = (name: string, value: string) => setParams((p) => { if (value) p.set(name, value); else p.delete(name); if (name !== 'page') p.delete('page'); return p }, { replace: true })
-  const path = '/tasks?' + params
+  const path = '/tasks?' + new URLSearchParams([...params].filter(([k]) => k !== 'nova'))
   const query = useQuery({ queryKey: [path], queryFn: () => api<{ items: TaskRow[]; total: number }>('GET', path), placeholderData: keepPreviousData })
   const page = Number(params.get('page') ?? 0)
   return (
@@ -84,13 +90,14 @@ export function Tasks() {
       <Loaded query={query}>
         {({ items, total }) => total === 0 ? <Empty title="Nenhuma tarefa aqui"><p>Crie uma tarefa ou inicie um processo.</p></Empty> : (
           <>
-            <p className="count">{plural(total, 'tarefa', 'tarefas')}</p>
-            <TaskTable items={items} />
+            <div className="count-line"><p className="count">{plural(total, 'tarefa', 'tarefas')}</p>
+              <div className="views" role="group" aria-label="Como mostrar"><button type="button" aria-pressed={!board} onClick={() => show(false)}><List size={16} aria-hidden="true" />Lista</button><button type="button" aria-pressed={board} onClick={() => show(true)}><Kanban size={16} aria-hidden="true" />Quadro</button></div></div>
+            {board ? <TaskBoard items={items} path={path} whole={total <= 50} /> : <TaskTable items={items} />}
             {total > 50 && <nav className="pager" aria-label="Páginas"><Button disabled={page === 0} onClick={() => set('page', page > 1 ? String(page - 1) : '')}>Anterior</Button><span>Página {page + 1} de {Math.ceil(total / 50)}</span><Button disabled={(page + 1) * 50 >= total} onClick={() => set('page', String(page + 1))}>Próxima</Button></nav>}
           </>
         )}
       </Loaded>
-      {adding && <TaskForm onClose={() => setAdding(false)} onSaved={(id) => navigate('/tarefas/' + id)} />}
+      {adding && <TaskForm onClose={() => { setAdding(false); set('nova', '') }} onSaved={(id) => navigate('/tarefas/' + id)} />}
     </>
   )
 }
@@ -597,11 +604,11 @@ export function MyWork() {
       <Loaded query={useApi<{ mine: number; overdue: number; today: number; approvals: number; processes: number }>('/tasks/summary')}>
         {(s) => (
           <div className="headline work">
-            <Link to="/tarefas"><b>{s.mine}</b><span>{s.mine === 1 ? 'tarefa minha' : 'tarefas minhas'}</span></Link>
-            <Link to="/tarefas?overdue=true"><b className={s.overdue ? 'late' : ''}>{s.overdue}</b><span>{s.overdue === 1 ? 'atrasada' : 'atrasadas'}</span></Link>
-            <Link to={`/tarefas?from=${today()}&to=${today()}`}><b>{s.today}</b><span>{s.today === 1 ? 'vence hoje' : 'vencem hoje'}</span></Link>
-            {s.approvals > 0 && <Link to="/tarefas?approval=true"><b>{s.approvals}</b><span>{s.approvals === 1 ? 'aprovação à minha espera' : 'aprovações à minha espera'}</span></Link>}
-            <Link to="/processos"><b>{s.processes}</b><span>{s.processes === 1 ? 'processo em andamento' : 'processos em andamento'}</span></Link>
+            <Link to="/tarefas"><b><Count value={s.mine} /></b><span>{s.mine === 1 ? 'tarefa minha' : 'tarefas minhas'}</span></Link>
+            <Link to="/tarefas?overdue=true"><b className={s.overdue ? 'late' : ''}><Count value={s.overdue} /></b><span>{s.overdue === 1 ? 'atrasada' : 'atrasadas'}</span></Link>
+            <Link to={`/tarefas?from=${today()}&to=${today()}`}><b><Count value={s.today} /></b><span>{s.today === 1 ? 'vence hoje' : 'vencem hoje'}</span></Link>
+            {s.approvals > 0 && <Link to="/tarefas?approval=true"><b><Count value={s.approvals} /></b><span>{s.approvals === 1 ? 'aprovação à minha espera' : 'aprovações à minha espera'}</span></Link>}
+            <Link to="/processos"><b><Count value={s.processes} /></b><span>{s.processes === 1 ? 'processo em andamento' : 'processos em andamento'}</span></Link>
           </div>
         )}
       </Loaded>

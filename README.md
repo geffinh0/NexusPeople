@@ -81,6 +81,10 @@ Guarde o valor de `NEXUS_DATA_KEY`: com outra chave, os dados sensíveis já gra
 cd frontend && npm install && npm run dev   # http://localhost:5173
 ```
 
+## Aparência
+
+Tema escuro ou claro e menos movimento ficam no rodapé do menu, por navegador. As cenas 3D (entrada, Visão geral e Integrações) só carregam onde aparecem; sem placa de vídeo, a mesma informação vem em texto. Regras e créditos em [identidade visual](docs/identidade-visual.md).
+
 ## Limites conhecidos
 
 - Importação: até 10 MB e 10 mil linhas por arquivo. O formato `.xls` antigo precisa ser salvo como `.xlsx`. O arquivo fica cifrado enquanto é rascunho (até 24 h) e é apagado ao concluir; reprocessar é enviar de novo, o que não duplica ninguém.

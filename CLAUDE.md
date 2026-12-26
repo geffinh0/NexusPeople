@@ -29,4 +29,7 @@ Escopo e fases: `docs/documento-mestre.md`. Desenvolver uma fase por vez. Comand
 - Migração já publicada não se edita; crie `V2__...`.
 
 ## Frontend
-- Componentes próprios em `src/ui.tsx`, estilos em `src/styles.css`. Leitura com `useApi`, escrita com `useSave`.
+- Componentes próprios em `src/ui.tsx`, estilos em `src/styles.css`. Identidade em `docs/identidade-visual.md`: cor só por variável (há tema claro e escuro), nunca valor fixo na página.
+- Páginas e abas nascem de `src/nav.tsx`, que alimenta a barra lateral, as abas do celular e a busca (Ctrl K).
+- Movimento usa `src/motion.tsx` e respeita `calm()`. Cena 3D entra por `Scene` (`src/scene.tsx`): carregada só quando aparece, com dado real, legenda em HTML e a mesma informação sem 3D.
+- Leitura com `useApi`, escrita com `useSave`.

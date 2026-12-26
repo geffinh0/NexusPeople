@@ -1,10 +1,26 @@
-import { useState, type ReactNode } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { useForm } from 'react-hook-form'
 import { Link, useSearchParams } from 'react-router'
 import { api, useApi, useCan, useSave, type Source } from '../api'
 import { FIELDS } from './People'
 import { ago, CATEGORY, formatValue, METHOD, plural, STATUS } from '../format'
-import { Button, Dialog, Empty, ErrorNote, Field, Input, Loaded, PageHead, Select, SourceTag, Status } from '../ui'
+import { Engraving } from '../botany'
+import type { Root } from '../scene/network'
+import { Scene } from '../scene'
+import { Button, Dialog, Empty, ErrorNote, Field, Input, Loaded, PageHead, Select, sourceColour, SourceTag, Status } from '../ui'
+
+const network = () => import('../scene/network')
+
+/** De onde vem cada dado, à primeira vista. A tabela logo abaixo traz o mesmo, com os detalhes. */
+function LivingNetwork({ list }: { list: Source[] }) {
+  const state = (s: Source): Root['state'] => (!s.active ? 'off' : s.stale ? 'late' : s.people === 0 ? 'empty' : 'ok')
+  const shown = [...list].sort((a, b) => Number(b.active) - Number(a.active) || b.people - a.people).slice(0, 10), key = JSON.stringify(shown)
+  const labels = useMemo(() => [
+    ...shown.map((s) => ({ id: s.id, content: <Link to={'/pessoas?source=' + s.id}>{s.name}<strong>{s.people.toLocaleString('pt-BR')}</strong><small className={s.stale ? 'late' : ''}>{!s.active ? 'Pausada' : s.stale ? 'Desatualizada, ' + ago(s.lastReceivedAt!) : s.lastReceivedAt ? 'Recebido ' + ago(s.lastReceivedAt) : 'Nada recebido ainda'}</small></Link> })),
+    { id: '', content: <span className="hub">Cadastro da empresa</span> },
+  ], [key])
+  return <div className="network no-print"><Scene load={network} data={shown.map((s) => ({ id: s.id, people: s.people, state: state(s), colour: sourceColour(s.id) }))} fallback={<Engraving plant="raiz" />} labels={labels} /></div>
+}
 
 export function Sources() {
   const can = useCan()
@@ -15,7 +31,8 @@ export function Sources() {
         {can('SOURCES_MANAGE') && <Button kind="primary" onClick={() => setEditing('new')}>Registrar fonte</Button>}
       </PageHead>
       <Loaded query={useApi<Source[]>('/sources')}>
-        {(list) => (
+        {(list) => (<>
+          {list.length > 1 && <LivingNetwork list={list} />}
           <div className="table-wrap">
             <table>
               <thead><tr><th>Fonte</th><th>Categoria</th><th>Forma</th><th>Colaboradores</th><th>Último recebimento</th><th>Situação</th><th><span className="sr">Ações</span></th></tr></thead>
@@ -33,7 +50,7 @@ export function Sources() {
               </tbody>
             </table>
           </div>
-        )}
+        </>)}
       </Loaded>
       {editing && <SourceForm source={editing === 'new' ? undefined : editing} onClose={() => setEditing(undefined)} />}
     </>

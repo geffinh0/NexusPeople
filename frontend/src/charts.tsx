@@ -49,6 +49,7 @@ export function ChartCard({ title, note, table, children }: { title: string; not
 export function TimeChart({ kind, labels, series, format = plain, whole = true }: { kind: 'columns' | 'line'; labels: string[]; series: Series[]; format?: Format; whole?: boolean }) {
   const [ref, width] = useWidth()
   const navigate = useNavigate()
+  const fade = useId()
   const [at, setAt] = useState<number | null>(null)
   const height = 220, top = 22, bottom = 26, left = 44
   const scale = ticks(Math.max(0, ...series.flatMap((s) => s.values.map((v) => v ?? 0))), whole)
@@ -77,14 +78,16 @@ export function TimeChart({ kind, labels, series, format = plain, whole = true }
         {kind === 'columns' && series.map((s, k) => s.values.map((v, i) => {
           if (!v) return null
           const w = bar, px = x(i) - (series.length * (w + 2) - 2) / 2 + k * (w + 2), h = y(0) - y(v), r = Math.min(4, h, w / 2)
-          return <path key={k + '-' + i} fill={s.color} d={`M${px},${y(0)}v${-(h - r)}q0,${-r} ${r},${-r}h${w - 2 * r}q${r},0 ${r},${r}v${h - r}z`} />
+          return <path key={k + '-' + i} className="column" style={{ animationDelay: `${Math.min(i, 24) * 22}ms` }} fill={s.color} d={`M${px},${y(0)}v${-(h - r)}q0,${-r} ${r},${-r}h${w - 2 * r}q${r},0 ${r},${r}v${h - r}z`} />
         }))}
         {kind === 'line' && series.map((s) => {
           const points = s.values.map((v, i) => (v === null ? null : [x(i), y(v)] as const))
           const end = points[last]
           return (
             <g key={s.label}>
-              <path fill="none" stroke={s.color} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" d={points.map((p, i) => p && `${i === 0 || !points[i - 1] ? 'M' : 'L'}${p[0]},${p[1]}`).filter(Boolean).join('')} />
+              <defs><linearGradient id={fade} x1="0" x2="0" y1="0" y2="1"><stop offset="0" stopColor={s.color} stopOpacity=".28" /><stop offset="1" stopColor={s.color} stopOpacity="0" /></linearGradient></defs>
+              {series.length === 1 && points.every(Boolean) && points.length > 1 && <path className="under" fill={`url(#${fade})`} d={`M${points[0]![0]},${y(0)}${points.map((p) => `L${p![0]},${p![1]}`).join('')}L${points[last]![0]},${y(0)}z`} />}
+              <path className="stroke" pathLength={1} fill="none" stroke={s.color} strokeWidth="2.200" strokeLinejoin="round" strokeLinecap="round" d={points.map((p, i) => p && `${i === 0 || !points[i - 1] ? 'M' : 'L'}${p[0]},${p[1]}`).filter(Boolean).join('')} />
               {end && <><circle cx={end[0]} cy={end[1]} r="4" fill={s.color} className="ring" /><text className="end" x={Math.min(end[0], width - 6)} y={end[1] - 10} textAnchor="end">{format(s.values[last]!)}</text></>}
               {at !== null && points[at] && <circle cx={points[at]![0]} cy={points[at]![1]} r="4" fill={s.color} className="ring" />}
             </g>
@@ -108,9 +111,9 @@ export function BarList({ items, format = plain, limit = 8 }: { items: { id: str
   return (
     <>
       <ul className="bars">
-        {items.slice(0, limit).map((i) => {
+        {items.slice(0, limit).map((i, n) => {
           const body = <><span className="bar-name">{i.name}</span><span className="bar-track"><i style={{ width: `calc((100% - 72px) * ${i.value / max})` }} /><b>{format(i.value)}</b></span></>
-          return <li key={i.id} title={i.hint}>{i.to ? <Link to={i.to}>{body}</Link> : <div>{body}</div>}</li>
+          return <li key={i.id} title={i.hint} style={{ '--i': n } as React.CSSProperties}>{i.to ? <Link to={i.to}>{body}</Link> : <div>{body}</div>}</li>
         })}
       </ul>
       {items.length > limit && <p className="muted">Mais {items.length - limit} na tabela.</p>}

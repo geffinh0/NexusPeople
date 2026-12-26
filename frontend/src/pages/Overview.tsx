@@ -1,9 +1,12 @@
-import { useState, type ReactNode } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { useForm } from 'react-hook-form'
-import { Link, useSearchParams } from 'react-router'
+import { Link, useNavigate, useSearchParams } from 'react-router'
 import { api, useApi, useCan, useSave, useSession, useStructure, type Source } from '../api'
 import { BarList, ChartCard, TimeChart } from '../charts'
 import { ago, formatDate, METHOD, plural, today } from '../format'
+import { Engraving } from '../botany'
+import { Count } from '../motion'
+import { Scene } from '../scene'
 import { Button, Dialog, ErrorNote, Input, Loaded, PageHead, Select, SourceTag } from '../ui'
 import type { Due } from './People'
 import { MyWork } from './Tasks'
@@ -16,7 +19,8 @@ interface Payroll { total: number | null; people: number; withoutSalary: number;
 interface Definition { widgets: string[]; period: string; from?: string; to?: string; department?: string; unit?: string }
 export interface View<D> { id: string; name: string; shared: boolean; mine: boolean; owner: string | null; definition: D }
 
-const TEAL = '#00897b', ORANGE = '#c8691c'
+const HIRE = 'var(--serie-1)', LEAVE = 'var(--serie-2)'
+const canopy = () => import('../scene/canopy')
 const PERIODS: [string, string][] = [['12', 'Últimos 12 meses'], ['24', 'Últimos 24 meses'], ['year', 'Este ano'], ['last-year', 'Ano passado'], ['custom', 'Escolher meses']]
 const DEFAULT: Definition = { widgets: ['people', 'work', 'attention', 'movement', 'headcount', 'byDepartment', 'turnover', 'sources'], period: '12' }
 
@@ -43,7 +47,7 @@ const groupBars = (c: Context, dimension: keyof Analytics['groups'], param: stri
 )
 
 const WIDGETS: Record<string, Widget> = {
-  people: { title: 'Números do quadro', wide: true, render: (c) => <Headline {...c} /> },
+  people: { title: 'Números do quadro', wide: true, render: (c) => <Canopy {...c} /> },
   work: { title: 'Meu trabalho', wide: true, allowed: (can) => can('TASKS_USE'), render: () => <MyWork /> },
   attention: { title: 'Precisa de atenção', wide: true, render: (c) => <Attention {...c} /> },
   movement: {
@@ -52,8 +56,8 @@ const WIDGETS: Record<string, Widget> = {
       <ChartCard title="Admissões e desligamentos" note={`${plural(total.hires, 'admissão', 'admissões')} e ${plural(total.terminations, 'desligamento', 'desligamentos')} no período`}
         table={{ head: ['Mês', 'Admissões', 'Desligamentos'], rows: months.map((m) => [monthLabel(m.first), m.hires, m.terminations]) }}>
         <TimeChart kind="columns" labels={months.map((m) => monthLabel(m.first))} series={[
-          { label: 'Admissões', color: TEAL, values: months.map((m) => m.hires), to: (i) => people({ hiredFrom: months[i]!.first, hiredTo: months[i]!.last }) },
-          { label: 'Desligamentos', color: ORANGE, values: months.map((m) => m.terminations), to: (i) => people({ terminatedFrom: months[i]!.first, terminatedTo: months[i]!.last }) }]} />
+          { label: 'Admissões', color: HIRE, values: months.map((m) => m.hires), to: (i) => people({ hiredFrom: months[i]!.first, hiredTo: months[i]!.last }) },
+          { label: 'Desligamentos', color: LEAVE, values: months.map((m) => m.terminations), to: (i) => people({ terminatedFrom: months[i]!.first, terminatedTo: months[i]!.last }) }]} />
       </ChartCard>
     ),
   },
@@ -62,7 +66,7 @@ const WIDGETS: Record<string, Widget> = {
     render: ({ analytics: { months, total }, people }) => (
       <ChartCard title="Evolução do quadro" note={total.closing === total.opening ? 'Mesmo tamanho do início do período' : `${plural(Math.abs(total.closing - total.opening), 'pessoa', 'pessoas')} a ${total.closing > total.opening ? 'mais' : 'menos'} que no início do período`}
         table={{ head: ['Mês', 'Colaboradores no fim do mês'], rows: months.map((m) => [monthLabel(m.first), m.closing]) }}>
-        <TimeChart kind="line" labels={months.map((m) => monthLabel(m.first))} series={[{ label: 'Colaboradores', color: TEAL, values: months.map((m) => m.closing), to: (i) => people({ onDate: months[i]!.last }) }]} />
+        <TimeChart kind="line" labels={months.map((m) => monthLabel(m.first))} series={[{ label: 'Colaboradores', color: HIRE, values: months.map((m) => m.closing), to: (i) => people({ onDate: months[i]!.last }) }]} />
       </ChartCard>
     ),
   },
@@ -71,7 +75,7 @@ const WIDGETS: Record<string, Widget> = {
     render: ({ analytics: { months, total } }) => (
       <ChartCard title="Rotatividade mensal" note={<>{total.turnover === null ? 'Sem quadro no período' : `${percent(total.turnover)} no período inteiro`}. <span title="Média entre admissões e desligamentos, dividida pela média entre o quadro no início e no fim do período.">Média de admissões e desligamentos ÷ quadro médio.</span>{total.terminationRate !== null && <> Só desligamentos: {percent(total.terminationRate)}.</>}</>}
         table={{ head: ['Mês', 'Rotatividade'], rows: months.map((m) => [monthLabel(m.first), m.turnover === null ? '—' : percent(m.turnover)]) }}>
-        <TimeChart kind="line" whole={false} format={percent} labels={months.map((m) => monthLabel(m.first))} series={[{ label: 'Rotatividade', color: TEAL, values: months.map((m) => m.turnover) }]} />
+        <TimeChart kind="line" whole={false} format={percent} labels={months.map((m) => monthLabel(m.first))} series={[{ label: 'Rotatividade', color: HIRE, values: months.map((m) => m.turnover) }]} />
       </ChartCard>
     ),
   },
@@ -183,6 +187,29 @@ export function SaveView<D>({ kind, title, view, definition, onClose, onSaved }:
   )
 }
 
+/** O quadro como uma árvore: cada galho é um departamento e cada folha, uma pessoa. A mesma informação está no gráfico por departamento. */
+function Canopy(c: Context) {
+  const navigate = useNavigate()
+  const groups = c.analytics.groups.DEPARTMENT.filter((g) => g.closing > 0)
+  const people = groups.reduce((s, g) => s + g.closing, 0), unit = Math.max(1, Math.ceil(people / 1400)), key = JSON.stringify(groups)
+  // Com muitos departamentos, os menores formam um galho só.
+  const branches = useMemo(() => {
+    const shown = groups.slice(0, groups.length > 14 ? 13 : 14), rest = groups.slice(shown.length)
+    return [...shown.map((g) => ({ id: g.id ?? '-', name: g.name ?? 'Não informado', people: g.closing, hires: g.hires })), ...(rest.length ? [{ id: '+', name: `Outros ${rest.length} departamentos`, people: rest.reduce((s, g) => s + g.closing, 0), hires: rest.reduce((s, g) => s + g.hires, 0) }] : [])]
+  }, [key])
+  const to = (id: string) => c.people({ ...(id === '-' || id === '+' ? {} : { department: id }), onDate: c.analytics.total.last })
+  return (
+    <div className="canopy">
+      <Headline {...c} />
+      {branches.length > 0 && <div className="no-print">
+        <Scene load={canopy} data={branches.map(({ id, people, hires }) => ({ id, people, hires }))} onPick={(id) => navigate(to(id))} fallback={<Engraving plant="copa" />}
+          labels={branches.map((b) => ({ id: b.id, content: <Link to={to(b.id)}>{b.name}<strong>{b.people.toLocaleString('pt-BR')}</strong></Link> }))} />
+        <p className="caption">Cada galho é um departamento e cada folha, {unit === 1 ? 'uma pessoa' : `${unit} pessoas`}. <span className="nowrap"><i />Folhas claras: admissões no período.</span></p>
+      </div>}
+    </div>
+  )
+}
+
 type Scope = Pick<Context, 'definition' | 'people'>
 const useCounts = (d: Definition) => useApi<Counts>('/overview?' + query({ department: d.department, unit: d.unit }))
 
@@ -191,10 +218,10 @@ function Headline({ definition, people }: Scope) {
     <Loaded query={useCounts(definition)}>
       {(c) => (
         <section aria-label="Quadro de pessoal hoje" className="headline">
-          <Link to={people({ status: 'ACTIVE' })} className="headline-main"><b>{c.active.toLocaleString('pt-BR')}</b><span>{c.active === 1 ? 'colaborador ativo' : 'colaboradores ativos'}</span></Link>
-          <Link to={people({ status: 'ON_LEAVE' })}><b>{c.onLeave.toLocaleString('pt-BR')}</b><span>{c.onLeave === 1 ? 'afastado' : 'afastados'}</span></Link>
-          {c.upcoming > 0 && <Link to={people({ status: 'UPCOMING' })}><b>{c.upcoming.toLocaleString('pt-BR')}</b><span>{c.upcoming === 1 ? 'admissão prevista' : 'admissões previstas'}</span></Link>}
-          <Link to={people({ status: 'TERMINATED' })}><b>{c.terminated.toLocaleString('pt-BR')}</b><span>{c.terminated === 1 ? 'desligado' : 'desligados'}</span></Link>
+          <Link to={people({ status: 'ACTIVE' })} className="headline-main"><b><Count value={c.active} /></b><span>{c.active === 1 ? 'colaborador ativo' : 'colaboradores ativos'}</span></Link>
+          <Link to={people({ status: 'ON_LEAVE' })}><b><Count value={c.onLeave} /></b><span>{c.onLeave === 1 ? 'afastado' : 'afastados'}</span></Link>
+          {c.upcoming > 0 && <Link to={people({ status: 'UPCOMING' })}><b><Count value={c.upcoming} /></b><span>{c.upcoming === 1 ? 'admissão prevista' : 'admissões previstas'}</span></Link>}
+          <Link to={people({ status: 'TERMINATED' })}><b><Count value={c.terminated} /></b><span>{c.terminated === 1 ? 'desligado' : 'desligados'}</span></Link>
         </section>
       )}
     </Loaded>
@@ -218,7 +245,7 @@ function Attention({ definition, people }: Scope) {
       <h2>Precisa de atenção</h2>
       <Loaded query={useCounts(definition)}>
         {(c) => c.conflicts + c.incomplete + stale.length + latest.length + drafts.length + (due.data?.length ?? 0) + documents.expired + documents.expiring + documents.missing === 0 ? <p className="calm">Nenhuma divergência, vencimento próximo, cadastro incompleto ou fonte desatualizada.</p> : (
-          <ul className="attention">
+          <ul className="attention spread">
             {c.conflicts > 0 && <li><Link to={people({ conflicts: 'true' })}><b>{plural(c.conflicts, 'colaborador com divergência', 'colaboradores com divergência')}</b><span>As fontes informam valores diferentes e falta decidir qual vale.</span></Link></li>}
             {c.incomplete > 0 && <li><Link to={people({ incomplete: 'true' })}><b>{plural(c.incomplete, 'cadastro incompleto', 'cadastros incompletos')}</b><span>Falta CPF, admissão, unidade, departamento ou cargo.</span></Link></li>}
             {!!due.data?.length && <li><Link to={'/pessoas/vencimentos?' + query({ days: '30', department: definition.department, unit: definition.unit })}><b>{plural(due.data.length, 'vencimento', 'vencimentos')} até daqui a 30 dias</b><span>Experiência, férias, exames e retornos.{late > 0 && ` ${late === 1 ? 'Um já passou' : `${late} já passaram`} da data.`}</span></Link></li>}

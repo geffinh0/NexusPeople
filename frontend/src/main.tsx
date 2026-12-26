@@ -1,4 +1,8 @@
-import '@fontsource-variable/hanken-grotesk'
+import '@fontsource-variable/manrope/wght.css'
+import '@fontsource/ibm-plex-mono/latin-400.css'
+import '@fontsource/ibm-plex-mono/latin-500.css'
+import '@fontsource/instrument-serif/latin-400.css'
+import './prefs'
 import './styles.css'
 import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { StrictMode } from 'react'
@@ -6,6 +10,7 @@ import { createRoot } from 'react-dom/client'
 import { BrowserRouter } from 'react-router'
 import { ApiError } from './api'
 import { App } from './App'
+import { Motion } from './motion'
 import { Toaster } from './ui'
 
 // Sessão encerrada no servidor: reconsulta a sessão, o que leva à tela de entrada.
@@ -20,7 +25,7 @@ const client: QueryClient = new QueryClient({
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <QueryClientProvider client={client}>
-      <BrowserRouter><App /></BrowserRouter>
+      <Motion><BrowserRouter><App /></BrowserRouter></Motion>
       <Toaster />
     </QueryClientProvider>
   </StrictMode>,

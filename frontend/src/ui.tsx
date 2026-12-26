@@ -1,3 +1,5 @@
+import { useLocation } from 'react-router'
+import { Engraving, plantOf } from './botany'
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from 'react'
 
 export function Button({ kind = 'plain', busy, children, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { kind?: 'primary' | 'plain' | 'quiet' | 'danger'; busy?: boolean }) {
@@ -91,23 +93,25 @@ export function Loaded<T>({ query, children }: { query: { data?: T; error: unkno
 }
 
 export function Empty({ title, children }: { title: string; children?: ReactNode }) {
-  return <div className="empty"><h3>{title}</h3>{children}</div>
+  return <div className="empty"><Engraving plant="broto" /><h3>{title}</h3>{children}</div>
 }
 
 export const Status = ({ tone, children }: { tone: 'ok' | 'warn' | 'off'; children: ReactNode }) => <span className={`status status-${tone}`}>{children}</span>
 
 /** Marca de origem: cada fonte tem sempre a mesma cor em todo o produto. */
+const slot = (id: string) => { let hash = 0; for (const c of id) hash = (hash * 31 + c.charCodeAt(0)) >>> 0; return `--source-${hash % 6}` }
+export const sourceColour = (id: string) => getComputedStyle(document.documentElement).getPropertyValue(slot(id)).trim()
 export function SourceTag({ id, name }: { id: string; name: string }) {
-  let hash = 0
-  for (const c of id) hash = (hash * 31 + c.charCodeAt(0)) >>> 0
-  return <span className="source-tag"><i style={{ background: `var(--source-${hash % 6})` }} />{name}</span>
+  return <span className="source-tag"><i style={{ background: `var(${slot(id)})` }} />{name}</span>
 }
 
-export function PageHead({ title, lead, children }: { title: string; lead?: ReactNode; children?: ReactNode }) {
+export function PageHead({ title, lead, mark, children }: { title: string; lead?: ReactNode; mark?: ReactNode; children?: ReactNode }) {
+  const { pathname } = useLocation()
   useEffect(() => { document.title = `${title} · NEXUS PEOPLE` }, [title])
   return (
     <div className="page-head">
-      <div><h1>{title}</h1>{lead && <p>{lead}</p>}</div>
+      {pathname !== '/' && <Engraving plant={plantOf(pathname)} />}
+      <div className={mark ? 'portrait' : undefined}>{mark}<div><h1>{title}</h1>{lead && <p>{lead}</p>}</div></div>
       {children && <div className="actions">{children}</div>}
     </div>
   )
@@ -138,11 +142,10 @@ export function Toaster() {
 
 export const Logo = () => (
   <span className="logo">
-    <svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true">
-      <path d="M4 4c0 8 8 4 8 15M20 4c0 8-8 4-8 15M12 3v16" fill="none" stroke="currentColor" strokeWidth="1.7" opacity=".65" />
-      <circle cx="4" cy="4" r="2" fill="currentColor" /><circle cx="12" cy="3" r="2" fill="currentColor" /><circle cx="20" cy="4" r="2" fill="currentColor" />
-      <circle cx="12" cy="20" r="3" fill="var(--amber)" />
+    <svg viewBox="0 0 32 32" width="30" height="30" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M16 29V9M16 20C9 20 5 15.500 4.500 9 11 9.500 15.500 13 16 20M16 20c7 0 11-4.500 11.500-11C21 9.500 16.500 13 16 20M16 12c-3-2.500-3-6.500 0-9.500 3 3 3 7 0 9.500" />
+      <circle cx="16" cy="29" r="1.700" fill="var(--gold)" stroke="none" />
     </svg>
-    <span>Nexus <b>People</b></span>
+    <span>Nexus People</span>
   </span>
 )

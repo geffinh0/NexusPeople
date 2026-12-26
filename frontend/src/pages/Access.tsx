@@ -1,23 +1,30 @@
+import { Pause, Play } from 'lucide-react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState, type ReactNode } from 'react'
 import { useForm } from 'react-hook-form'
 import { Link, useNavigate } from 'react-router'
 import { api, useApi, useSave, useSession, type Session } from '../api'
+import { Engraving } from '../botany'
+import { setPrefs, usePrefs } from '../prefs'
+import { Scene } from '../scene'
 import { Button, Dialog, ErrorNote, Input, Logo, PageHead, Select } from '../ui'
 
-const Gate = ({ children }: { children: ReactNode }) => (
-  <div className="gate">
-    <div className="gate-brand">
-      <Logo />
-      <p>Folha, ponto, benefícios e planilhas continuam onde estão. Aqui você vê tudo junto e sabe de onde veio cada dado.</p>
-      <svg viewBox="0 0 400 260" aria-hidden="true">
-        {[40, 120, 200, 280, 360].map((x, i) => <g key={x}><path d={`M${x} 24 C ${x} 150, 200 90, 200 220`} /><circle cx={x} cy="24" r="7" style={{ fill: `var(--source-${i})` }} /></g>)}
-        <circle cx="200" cy="224" r="14" className="hub" />
-      </svg>
+const garden = () => import('../scene/garden')
+
+const Gate = ({ children }: { children: ReactNode }) => {
+  const quiet = usePrefs().motion === 'reduzido'
+  return (
+    <div className="gate">
+      <div className="gate-brand">
+        <Scene load={garden} data={null} fallback={<Engraving plant="samambaia" />} />
+        <Logo />
+        <p>Folha, ponto, benefícios e planilhas continuam onde estão. Aqui eles crescem juntos.</p>
+        <button type="button" className="icon" onClick={() => setPrefs({ motion: quiet ? 'completo' : 'reduzido' })}>{quiet ? <Play size={15} aria-hidden="true" /> : <Pause size={15} aria-hidden="true" />}{quiet ? 'Animar' : 'Parar animações'}</button>
+      </div>
+      <main>{children}</main>
     </div>
-    <main>{children}</main>
-  </div>
-)
+  )
+}
 
 export function Login() {
   const client = useQueryClient()
