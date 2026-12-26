@@ -55,6 +55,12 @@ public class Notifications {
                 .param("text", text).param("link", link).param("users", targets).update();
     }
 
+    /** @param key o aviso com a mesma chave não se repete para a mesma pessoa */
+    public void sendOnce(UUID user, String key, String text, String link) {
+        db.sql("insert into notification (tenant_id, user_id, text, link, dedupe) values (ctx_tenant(), :user, :text, :link, :key) on conflict do nothing")
+                .param("user", user).param("text", text).param("link", link).param("key", key).update();
+    }
+
     @Scheduled(fixedDelayString = "PT30M")
     void remindDueTasks() { db.sql("select notify_due_tasks()").query().listOfRows(); }
 }

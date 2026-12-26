@@ -9,6 +9,7 @@ Camada que conecta os sistemas de RH que a empresa já usa. Visão, módulos e f
 - Fase 3, Dashboard e análises: painel com indicadores do quadro, filtros e período, painéis próprios e compartilhados, e relatórios com exportação em CSV, XLSX e PDF (pela impressão). Absenteísmo, férias e horas extras dependem de dados que as fontes ainda não enviam.
 - Fase 4, Central operacional: tarefas com prazo, subtarefas, participantes, comentários e repetição; processos a partir de modelos, com aprovações; calendário e avisos dentro da plataforma. Anexar documentos fica para a gestão documental.
 - Fase 5, Conexões por API: endereço, credencial cifrada, páginas, teste, agendamento, novas tentativas, histórico e aviso de falha. Serve a qualquer API que devolva JSON; o que chega passa pela mesma conferência das planilhas. Sistemas da rede interna precisam estar em `NEXUS_INTERNAL_HOSTS`.
+- Fase 6, Automações: quando algo acontece (cadastro, mudança, data do colaborador, tarefa atrasada, processo encerrado, importação, falha de API), se atender às condições, cria tarefa, inicia processo ou avisa. Com histórico, sem repetição e com trava para cargas grandes.
 
 A [Fase 0](docs/fase-0-levantamento.md) precisa ser preenchida com quem opera o RH.
 

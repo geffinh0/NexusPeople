@@ -40,11 +40,11 @@ public class ProcessController {
     record TemplateBody(@NotBlank(message = "Dê um nome.") @Size(max = 120) String name, @Size(max = 1000) String description, boolean active,
                         @NotEmpty(message = "Inclua ao menos uma etapa.") @Size(max = 50) List<@Valid Step> steps, @Size(max = 30) List<@Valid CustomField> fields) {}
     /** @param assigneeId responsável pelas etapas que o modelo deixa em aberto */
-    record Start(@NotNull UUID templateId, @Size(max = 200) String name, UUID employeeId, UUID assigneeId, LocalDate startOn, Map<String, @Size(max = 1000) String> fields) {}
+    public record Start(@NotNull UUID templateId, @Size(max = 200) String name, UUID employeeId, UUID assigneeId, LocalDate startOn, Map<String, @Size(max = 1000) String> fields) {}
     record Row(UUID id, String name, String template, String status, UUID employeeId, String employee, String starter, OffsetDateTime startedAt,
                OffsetDateTime finishedAt, int steps, int done, LocalDate nextDue, boolean overdue) {}
     record Detail(Row process, Map<String, String> fields, List<TaskController.Row> steps) {}
-    record Created(UUID id) {}
+    public record Created(UUID id) {}
 
     private final JdbcClient db;
     private final TaskService tasks;

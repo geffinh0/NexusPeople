@@ -4,6 +4,7 @@ import { Link, Navigate, NavLink, Outlet, Route, Routes, useLocation, useNavigat
 import { api, useCan, useSession, type Permission, type Session } from './api'
 import { AcceptInvitation, Account, Login } from './pages/Access'
 import { AuditLog, Company, Roles, Structure, Users } from './pages/Admin'
+import { AutomationPage, Automations } from './pages/Automations'
 import { ConnectorPage } from './pages/Connector'
 import { ImportPage, Imports } from './pages/Imports'
 import { Overview } from './pages/Overview'
@@ -37,10 +38,12 @@ export function App() {
               <Route path="tarefas" element={<Tasks />} />
               <Route path="processos" element={<Processes />} />
               <Route path="calendario" element={<Calendar />} />
+              <Route path="automacoes" element={<Need permission="AUTOMATIONS_MANAGE"><Automations /></Need>} />
               <Route path="modelos" element={<Need permission="TASKS_MANAGE"><Templates /></Need>} />
             </Route>
             <Route path="tarefas/:id" element={<Need permission="TASKS_USE"><TaskPage /></Need>} />
             <Route path="processos/:id" element={<Need permission="TASKS_USE"><ProcessPage /></Need>} />
+            <Route path="automacoes/:id" element={<Need permission="AUTOMATIONS_MANAGE"><AutomationPage /></Need>} />
             <Route path="avisos" element={<NotificationsPage />} />
             <Route path="relatorios" element={<Need permission="PEOPLE_VIEW"><Reports /></Need>} />
             <Route path="integracoes" element={<Need permission="SOURCES_VIEW"><Tabs base="/integracoes" items={[['', 'Fontes de dados'], ['importacoes', 'Importações'], ['oficiais', 'Fonte oficial por campo']]} /></Need>}>
@@ -93,7 +96,7 @@ function AdminTabs() {
 
 function WorkTabs() {
   const can = useCan()
-  return <Tabs base="" items={[['tarefas', 'Tarefas'], ['processos', 'Processos'], ['calendario', 'Calendário'], ...(can('TASKS_MANAGE') ? [['modelos', 'Modelos de processo'] as [string, string]] : [])]} />
+  return <Tabs base="" items={[['tarefas', 'Tarefas'], ['processos', 'Processos'], ['calendario', 'Calendário'], ...(can('TASKS_MANAGE') ? [['modelos', 'Modelos de processo'] as [string, string]] : []), ...(can('AUTOMATIONS_MANAGE') ? [['automacoes', 'Automações'] as [string, string]] : [])]} />
 }
 
 function Tabs({ base, items }: { base: string; items: [string, string][] }) {
@@ -152,7 +155,7 @@ function Shell({ session }: { session: Session }) {
           <nav aria-label="Principal">
             {links.map(([to, text]) => {
               const root = '/' + to.split('/')[1]
-              const active = root === '/' ? location.pathname === '/' : location.pathname.startsWith(root) || (root === '/tarefas' && /^\/(processos|calendario|modelos)/.test(location.pathname))
+              const active = root === '/' ? location.pathname === '/' : location.pathname.startsWith(root) || (root === '/tarefas' && /^\/(processos|calendario|modelos|automacoes)/.test(location.pathname))
               return <Link key={to} to={to} className={active ? 'active' : ''} aria-current={active ? 'page' : undefined}>{text}{to === '/avisos' && unread > 0 && <span className="badge" aria-label={`${unread} não lidos`}>{unread}</span>}</Link>
             })}
           </nav>

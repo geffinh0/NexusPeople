@@ -79,7 +79,6 @@ class ConnectorTest extends IntegrationTest {
     }
 
     private void makeDue(UUID source) {
-        db.sql("select 1").query().listOfRows();
         tx.executeWithoutResult(t -> {
             scope.enter(null, tenantOf(source), false);
             assertThat(db.sql("update connector set next_run_at = now() - interval '1 minute' where source_id = :s").param("s", source).update()).isEqualTo(1);

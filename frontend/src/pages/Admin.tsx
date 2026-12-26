@@ -206,6 +206,7 @@ const ACTIONS: Record<string, string> = {
   COMPANY_CREATED: 'Criou a empresa', COMPANY_CHANGED: 'Alterou dados da empresa', COMPANY_ACTIVATED: 'Reativou empresa', COMPANY_SUSPENDED: 'Suspendeu empresa',
   STRUCTURE_CREATED: 'Adicionou à estrutura', STRUCTURE_CHANGED: 'Alterou a estrutura',
   SOURCE_CREATED: 'Registrou fonte', SOURCE_CHANGED: 'Alterou fonte', AUTHORITY_CHANGED: 'Definiu fonte oficial',
+  AUTOMATION_SAVED: 'Salvou automação', AUTOMATION_DELETED: 'Excluiu automação',
   CONNECTOR_SAVED: 'Salvou conexão por API', CONNECTOR_REMOVED: 'Removeu conexão por API',
   TASK_CREATED: 'Criou tarefa', TASK_UPDATED: 'Alterou tarefa', TASK_STATUS: 'Mudou situação de tarefa', APPROVAL_GRANTED: 'Aprovou', APPROVAL_REJECTED: 'Recusou',
   PROCESS_STARTED: 'Iniciou processo', PROCESS_DONE: 'Processo concluído', PROCESS_CANCELLED: 'Cancelou processo', PROCESS_TEMPLATE_SAVED: 'Salvou modelo de processo',

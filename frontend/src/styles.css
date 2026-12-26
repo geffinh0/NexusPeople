@@ -187,6 +187,18 @@ main > .panel + .panel { margin-top: 16px; }
 .panel > .actions + .muted { margin-top: 12px; }
 form.panel > h2:not(:first-child) { margin-top: 26px; }
 
+/* Automações */
+.rule { max-width: 820px; display: grid; gap: 18px; }
+.part { display: grid; grid-template-columns: 90px 1fr; gap: 16px; border-top: 1px solid var(--line); padding-top: 18px; }
+.part h2 { color: var(--teal-dark); }
+.part > div { display: grid; gap: 14px; justify-items: start; }
+.part > div > * { width: 100%; }
+
+.part fieldset { margin: 0; min-width: 0; display: grid; gap: 14px; justify-items: start; }
+.part fieldset > * { width: 100%; }
+.part > div > .btn, .part fieldset > .btn { width: auto; }
+.ideas { display: grid; gap: 6px; margin-top: 10px; }
+
 /* Tarefas */
 textarea { resize: vertical; }
 .prose { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -320,6 +332,7 @@ td .actions .btn { margin-block: 0; min-height: 32px; padding-block: 4px; }
   .feeds li { grid-template-columns: 1fr 1fr; }
   .table-wrap:not(.narrow) table { min-width: 720px; }
   .headline .headline-main { flex-basis: 100%; }
+  .part { grid-template-columns: 1fr; gap: 8px; }
   .calendar { display: block; background: none; border: 0; }
   .calendar li { min-height: 0; border: 1px solid var(--line); border-radius: 6px; margin-bottom: 8px; }
   .calendar .weekday, .calendar .free { display: none; }
