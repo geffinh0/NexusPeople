@@ -63,6 +63,10 @@ public class TaskService {
     /** A etapa espera uma aprovação anterior do mesmo processo. */
     static final String BLOCKED = "exists (select 1 from task a where a.process_id = t.process_id and a.step < t.step and a.approval and a.decision is distinct from 'APPROVED')";
 
+    /** Quem pediu é quem está decidindo, e a empresa não permite. O que uma automação iniciou não é pedido de ninguém. */
+    static final String SELF_APPROVAL = "((select block_self_approval from company_setting) and case when t.process_id is null then t.created_by = ctx_user() and not t.automatic"
+            + " else exists (select 1 from process sp where sp.id = t.process_id and sp.started_by = ctx_user() and not sp.automatic) end)";
+
     private final JdbcClient db;
     private final Notifications notifications;
     private final Audit audit;
@@ -83,11 +87,11 @@ public class TaskService {
         assertRecurrence(recurrence, d.dueOn(), d.approval());
         UUID id = db.sql("""
                 insert into task (tenant_id, title, description, priority, due_on, recurrence, recurrence_day, approval, assignee_id, participants, items,
-                                  employee_id, process_id, step, created_by)
+                                  employee_id, process_id, step, created_by, automatic)
                 values (ctx_tenant(), :title, :description, :priority, cast(:due as date), :recurrence, extract(day from cast(:due as date)), :approval,
-                        cast(:assignee as uuid), :participants, cast(:items as jsonb), cast(:employee as uuid), cast(:process as uuid), cast(:step as int), ctx_user())
+                        cast(:assignee as uuid), :participants, cast(:items as jsonb), cast(:employee as uuid), cast(:process as uuid), cast(:step as int), ctx_user(), :automatic)
                 returning id""")
-                .params(params(d, recurrence)).param("approval", d.approval()).param("process", text(processId)).param("step", step).query(UUID.class).single();
+                .params(params(d, recurrence)).param("approval", d.approval()).param("automatic", Actor.isRoutine()).param("process", text(processId)).param("step", step).query(UUID.class).single();
         event(id, "CREATED", "");
         audit.record("TASK_CREATED", "TASK", id, Map.of("title", d.title().trim()));
         if (processId == null) notifications.send(Collections.singletonList(d.assigneeId()), false, "Nova tarefa para você: " + d.title().trim(), "/tarefas/" + id, d.employeeId());
@@ -156,6 +160,8 @@ public class TaskService {
         if (!task.approval() || task.status().closed()) throw ApiException.conflict("Não há decisão pendente aqui.");
         if (!Actor.require().userId().equals(task.assigneeId())) throw ApiException.forbidden("Só a pessoa responsável pode decidir.");
         if (!approved && (comment == null || comment.isBlank())) throw ApiException.invalid("Explique por que está recusando.");
+        if (approved && db.sql("select " + SELF_APPROVAL + " from task t where t.id = :id").param("id", id).query(Boolean.class).single())
+            throw ApiException.conflict("O pedido é seu, então outra pessoa precisa aprovar. Passe esta aprovação para alguém.");
         assertNotBlocked(id);
         db.sql("update task set decision = :decision where id = :id").param("decision", approved ? "APPROVED" : "REJECTED").param("id", id).update();
         event(id, approved ? "APPROVED" : "REJECTED", comment == null ? "" : comment.trim());
@@ -208,6 +214,10 @@ public class TaskService {
                 .param("id", task.processId()).query((rs, i) -> new long[]{rs.getLong(1), rs.getLong(2)}).single();
         boolean finished = left[0] == 0;
         String result = !finished ? "OPEN" : left[1] == 0 ? "CANCELLED" : "DONE"; // sem nenhuma etapa feita, nada foi concluído
+        if (result.equals("DONE")) {
+            var missing = db.sql("select name from missing_documents(:id)").param("id", task.processId()).query(String.class).list();
+            if (!missing.isEmpty()) throw ApiException.conflict("Para concluir o processo, falta anexar: " + String.join(", ", missing) + ".");
+        }
         db.sql("update process set status = :status, finished_at = case when :done then now() end where id = :id")
                 .param("status", result).param("done", finished).param("id", task.processId()).update();
         if (finished) {

@@ -30,6 +30,8 @@ nexus:
   cookie-secure: ${NEXUS_COOKIE_SECURE:true}
   # Sistemas da rede interna que os conectores podem acessar, separados por vírgula. Vazio: só a internet pública.
   internal-hosts: ${NEXUS_INTERNAL_HOSTS:}
+  # Espaço para documentos de cada empresa, em MB. Os arquivos ficam cifrados no banco e entram no backup.
+  documents-quota-mb: ${NEXUS_DOCUMENTS_QUOTA_MB:5120}
   # Assistente: sem chave, fica indisponível. Com chave, cada empresa ainda decide se liga.
   assistant:
     api-key: ${NEXUS_ANTHROPIC_API_KEY:}

@@ -115,11 +115,13 @@ public class AutomationController {
         String field = rule.config().field();
         var allowed = switch (rule.trigger()) {
             case EMPLOYEE_CHANGED -> Set.of("STATUS", "DEPARTMENT", "UNIT", "POSITION");
-            case EMPLOYEE_DATE -> Set.of("HIRED_ON", "TERMINATED_ON", "TRIAL_ENDS_ON", "VACATION_LIMIT", "VACATION_STARTS_ON", "MEDICAL_EXAM_DUE", "LEAVE_ENDS_ON");
+            case EMPLOYEE_DATE -> Set.of("HIRED_ON", "TERMINATED_ON", "TRIAL_FIRST_ENDS_ON", "TRIAL_ENDS_ON", "VACATION_LIMIT", "VACATION_STARTS_ON", "MEDICAL_EXAM_DUE", "LEAVE_ENDS_ON");
             default -> null;
         };
         if (allowed != null && (field == null || !allowed.contains(field))) throw ApiException.invalid("Complete o gatilho.");
         if (rule.trigger() == Rule.Trigger.MONTHLY && (rule.config().days() < 1 || rule.config().days() > 20)) throw ApiException.invalid("Escolha do 1º ao 20º dia útil do mês.");
+        if (rule.config().category() != null && !db.sql("select exists (select 1 from document_category where id = :id)").param("id", rule.config().category()).query(Boolean.class).single())
+            throw ApiException.invalid("Escolha uma categoria de documento que exista.");
         for (var a : rule.actions()) {
             if (a.type() != Rule.Type.START_PROCESS && (a.text() == null || a.text().isBlank())) throw ApiException.invalid("Escreva o texto de cada tarefa e aviso.");
             if (a.type() == Rule.Type.NOTIFY && a.users().isEmpty()) throw ApiException.invalid("Escolha quem recebe o aviso.");

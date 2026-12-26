@@ -38,7 +38,8 @@ final class Guess {
         alias(EmployeeField.BIRTH_DATE, "nascimento", "data nascimento", "dt nascimento", "aniversario");
         alias(EmployeeField.EMERGENCY_CONTACT, "contato emergencia", "telefone emergencia");
         alias(EmployeeField.MANAGER, "gestor", "gestor direto", "gestor imediato", "lider", "supervisor", "chefia imediata", "coordenador");
-        alias(EmployeeField.TRIAL_ENDS_ON, "fim experiencia", "termino experiencia", "vencimento experiencia", "experiencia ate");
+        alias(EmployeeField.TRIAL_FIRST_ENDS_ON, "fim primeiro periodo experiencia", "vencimento 1 experiencia", "1 vencimento experiencia", "primeiro vencimento experiencia");
+        alias(EmployeeField.TRIAL_ENDS_ON, "fim experiencia", "termino experiencia", "vencimento experiencia", "experiencia ate", "2 vencimento experiencia", "vencimento 2 experiencia");
         alias(EmployeeField.VACATION_LIMIT, "limite ferias", "limite gozo", "data limite ferias", "limite concessivo", "fim periodo concessivo", "vencimento ferias");
         alias(EmployeeField.VACATION_STARTS_ON, "inicio ferias", "ferias programadas", "data ferias", "inicio gozo");
         alias(EmployeeField.MEDICAL_EXAM_DUE, "vencimento exame", "vencimento aso", "validade aso", "proximo exame", "vencimento periodico", "data vencimento exame");

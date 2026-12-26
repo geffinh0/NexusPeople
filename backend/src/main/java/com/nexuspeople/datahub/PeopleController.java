@@ -44,14 +44,15 @@ public class PeopleController {
     record Other(@NotNull UUID otherId) {}
     record Period(LocalDate hiredOn, LocalDate terminatedOn) {}
     record Placement(LocalDate startsOn, String department, String unit, String position, String costCenter) {}
-    record Due(UUID id, String fullName, String department, EmployeeField field, String label, LocalDate date) {}
+    record Due(UUID id, String fullName, String department, EmployeeField field, String label, LocalDate date, boolean calculated) {}
     record Choice(@NotNull UUID sourceId) {}
     record External(@NotNull UUID sourceId, @NotBlank(message = "Informe o identificador.") @Size(max = 100) String externalId) {}
     record ExternalView(UUID sourceId, String sourceName, String externalId) {}
     record ClaimView(UUID sourceId, String sourceName, String value, String display, String method, OffsetDateTime receivedAt,
                      boolean selected, boolean decided, boolean stale, String transformation) {}
+    /** @param calculated data sugerida pelas regras da empresa quando nenhuma fonte a informou */
     record FieldView(EmployeeField field, String label, EmployeeField.Type type, boolean sensitive, boolean conflict,
-                     UUID officialSourceId, List<ClaimView> claims) {}
+                     UUID officialSourceId, List<ClaimView> claims, String calculated) {}
     record Person(UUID id, String fullName, String status, List<FieldView> fields, List<ExternalView> externalIds,
                   List<Period> periods, List<Placement> placements, List<String> absentFrom, OffsetDateTime createdAt, OffsetDateTime updatedAt) {}
     record Change(long id, OffsetDateTime at, String label, String source, String kind, String display, boolean applied, String actor, String file) {}
@@ -148,8 +149,10 @@ public class PeopleController {
                         (String[]) rs.getArray("open_conflicts").getArray(), rs.getObject("created_at", OffsetDateTime.class),
                         rs.getObject("updated_at", OffsetDateTime.class))).single();
         var conflicts = List.of(head.openConflicts());
+        var calculated = new HashMap<String, String>();
+        db.sql("select field, value::text from employee_calculated where employee_id = :id").param("id", id).query(rs -> { calculated.put(rs.getString(1), rs.getString(2)); });
         var fields = Arrays.stream(EmployeeField.values()).map(f -> new FieldView(f, f.label, f.type, f.sensitive,
-                conflicts.contains(f.name()), official.get(f), claims.getOrDefault(f, List.of()))).toList();
+                conflicts.contains(f.name()), official.get(f), claims.getOrDefault(f, List.of()), calculated.get(f.name()))).toList();
         var externalIds = db.sql("""
                 select x.source_id, s.name as source_name, x.external_id from employee_external_id x
                 join data_source s on s.id = x.source_id where x.employee_id = :id order by lower(s.name), x.external_id""")
@@ -235,15 +238,16 @@ public class PeopleController {
     @PreAuthorize("hasAuthority('PEOPLE_VIEW')")
     public List<Due> due(@RequestParam(defaultValue = "60") int days, @RequestParam(required = false) UUID department, @RequestParam(required = false) UUID unit) {
         var filter = PeopleFilter.of("PRESENT", department, unit);
-        return db.sql("select e.id, e.full_name, d.name as department, c.field, c.value::date as date from employee e left join department d on d.id = e.department_id"
-                + " join employee_claim c on c.employee_id = e.id and c.selected and c.field = any(:deadlines)" + filter.where()
-                + " and c.value::date <= brazil_today() + :days and (c.field in ('VACATION_LIMIT', 'MEDICAL_EXAM_DUE') or c.field = 'LEAVE_ENDS_ON' and e.status = 'ON_LEAVE'"
-                + " or c.value::date >= brazil_today()) order by c.value::date, lower(e.full_name) limit 1000")
+        return db.sql("select e.id, e.full_name, d.name as department, c.field, c.value as date, c.calculated from employee e left join department d on d.id = e.department_id"
+                + " join (select employee_id, field, value::date as value, false as calculated from employee_claim where selected and field = any(:deadlines)"
+                + " union all select employee_id, field, value, true from employee_calculated) c on c.employee_id = e.id" + filter.where()
+                + " and c.value <= brazil_today() + :days and (c.field in ('VACATION_LIMIT', 'MEDICAL_EXAM_DUE') or c.field = 'LEAVE_ENDS_ON' and e.status = 'ON_LEAVE'"
+                + " or c.value >= brazil_today()) order by c.value, lower(e.full_name) limit 1000")
                 .params(filter.params()).param("days", Math.clamp(days, 0, 400))
                 .param("deadlines", Arrays.stream(EmployeeField.values()).filter(EmployeeField::deadline).map(Enum::name).toArray(String[]::new))
                 .query((rs, i) -> {
                     var field = EmployeeField.valueOf(rs.getString("field"));
-                    return new Due(rs.getObject("id", UUID.class), rs.getString("full_name"), rs.getString("department"), field, field.label, rs.getObject("date", LocalDate.class));
+                    return new Due(rs.getObject("id", UUID.class), rs.getString("full_name"), rs.getString("department"), field, field.label, rs.getObject("date", LocalDate.class), rs.getBoolean("calculated"));
                 }).list();
     }
 

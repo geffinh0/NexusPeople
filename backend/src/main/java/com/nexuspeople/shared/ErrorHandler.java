@@ -32,7 +32,7 @@ class ErrorHandler extends ResponseEntityExceptionHandler {
     protected ResponseEntity<Object> handleMaxUploadSizeExceededException(MaxUploadSizeExceededException e, HttpHeaders headers,
                                                                           HttpStatusCode status, WebRequest request) {
         return ResponseEntity.unprocessableContent().body(ProblemDetail.forStatusAndDetail(
-                HttpStatus.UNPROCESSABLE_CONTENT, "O arquivo passa de 10 MB. Divida a exportação em partes."));
+                HttpStatus.UNPROCESSABLE_CONTENT, "O arquivo passa de 10 MB. Reduza o arquivo ou divida em partes."));
     }
 
     @Override

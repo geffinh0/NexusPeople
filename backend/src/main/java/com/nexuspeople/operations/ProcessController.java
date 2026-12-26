@@ -41,11 +41,12 @@ public class ProcessController {
     }
     /** @param restricted só gestão, quem pediu e quem aprova veem o valor */
     record CustomField(@NotBlank(message = "Todo campo precisa de nome.") @Size(max = 100) String label, boolean required, boolean restricted) {}
-    record Template(UUID id, String name, String description, boolean active, List<Step> steps, List<CustomField> fields, UUID requestAssigneeId) {}
+    record Template(UUID id, String name, String description, boolean active, List<Step> steps, List<CustomField> fields, UUID requestAssigneeId,
+                    List<UUID> requiredDocuments) {}
     /** @param requestAssigneeId preenchido, o modelo aceita pedidos de qualquer pessoa com acesso a tarefas, e esta cuida das etapas sem responsável */
     record TemplateBody(@NotBlank(message = "Dê um nome.") @Size(max = 120) String name, @Size(max = 1000) String description, boolean active,
                         @NotEmpty(message = "Inclua ao menos uma etapa.") @Size(max = 50) List<@Valid Step> steps, @Size(max = 30) List<@Valid CustomField> fields,
-                        UUID requestAssigneeId) {}
+                        UUID requestAssigneeId, @Size(max = 20) List<@NotNull UUID> requiredDocuments) {}
     record Requestable(UUID id, String name, String description, List<CustomField> fields) {}
     /**
      * @param assigneeId responsável pelas etapas que o modelo deixa em aberto
@@ -57,8 +58,12 @@ public class ProcessController {
     record Person(@NotNull UUID employeeId) {}
     record Row(UUID id, String name, UUID templateId, String template, String status, UUID employeeId, String employee, String starter, OffsetDateTime startedAt,
                OffsetDateTime finishedAt, int steps, int done, LocalDate nextDue, boolean overdue) {}
-    /** @param hidden quantos campos existem e não são mostrados a quem consulta */
-    record Detail(Row process, Map<String, String> fields, int hidden, List<TaskController.Row> steps) {}
+    /**
+     * @param hidden           quantos campos existem e não são mostrados a quem consulta
+     * @param missingDocuments o que ainda falta anexar para o processo poder ser concluído
+     */
+    record Detail(Row process, Map<String, String> fields, int hidden, List<TaskController.Row> steps, List<MissingDocument> missingDocuments) {}
+    record MissingDocument(UUID categoryId, String name) {}
 
     /** Quem pediu e o que foi informado, sem os campos restritos para quem só cuida de uma etapa comum. */
     record Data(String template, UUID startedBy, String starter, Map<String, String> fields, int hidden) {
@@ -93,7 +98,7 @@ public class ProcessController {
     }
 
     /** Processos (alias p) que a pessoa pode ver: os que pediu, os que têm etapa dela ou, com a permissão de gerenciar, todos. */
-    static String visible() {
+    public static String visible() {
         return Actor.require().can(Permission.TASKS_MANAGE) ? "true"
                 : "(p.started_by = ctx_user() or exists (select 1 from task v where v.process_id = p.id and (v.assignee_id = ctx_user() or ctx_user() = any(v.participants))))";
     }
@@ -129,7 +134,8 @@ public class ProcessController {
         var steps = db.sql(TaskController.select() + " where t.process_id = :id order by t.step").params(PeopleFilter.scopeParams()).param("id", id)
                 .query(TaskController.Row.class).list();
         var data = Data.of(db, json, id);
-        return new Detail(row, data.fields(), data.hidden(), steps);
+        return new Detail(row, data.fields(), data.hidden(), steps,
+                db.sql("select category_id, name from missing_documents(:id)").param("id", id).query(MissingDocument.class).list());
     }
 
     @PostMapping("/api/processes")
@@ -175,11 +181,11 @@ public class ProcessController {
         }
         String name = body.name() == null || body.name().isBlank() ? template.name() : body.name().trim();
         UUID id = db.sql("""
-                insert into process (tenant_id, template_id, name, employee_id, fields, restricted, started_by)
-                values (ctx_tenant(), :template, :name, cast(:employee as uuid), cast(:fields as json), :restricted, ctx_user()) returning id""")
+                insert into process (tenant_id, template_id, name, employee_id, fields, restricted, required_documents, started_by, automatic)
+                values (ctx_tenant(), :template, :name, cast(:employee as uuid), cast(:fields as json), :restricted, :documents, ctx_user(), :automatic) returning id""")
                 .param("template", template.id()).param("name", name).param("employee", body.employeeId() == null ? null : body.employeeId().toString())
                 .param("restricted", template.fields().stream().filter(CustomField::restricted).map(CustomField::label).toArray(String[]::new))
-                .param("fields", json.writeValueAsString(values)).query(UUID.class).single();
+                .param("automatic", Actor.isRoutine()).param("documents", template.requiredDocuments().toArray(UUID[]::new)).param("fields", json.writeValueAsString(values)).query(UUID.class).single();
         var start = body.startOn() == null ? LocalDate.now(TaskService.BRAZIL) : body.startOn();
         UUID fallback = body.assigneeId() == null ? owner : body.assigneeId();
         int step = 0;
@@ -194,7 +200,7 @@ public class ProcessController {
     private LocalDate due(Step step, LocalDate start, UUID employee) {
         return db.sql("""
                 select greatest(to_business_day(coalesce((select case :anchor when 'HIRED_ON' then e.hired_on when 'TERMINATED_ON' then effective_termination(e.hired_on, e.terminated_on) end
-                    from employee e where e.id = :employee), cast(:start as date)) + :days, case when :days < 0 then -1 else 1 end), cast(:start as date))""")
+                    from employee e where e.id = :employee), cast(:start as date)) + :days, case when :days < 0 then -1 else 1 end, ctx_tenant(), (select unit_id from employee where id = :employee)), cast(:start as date))""")
                 .param("anchor", step.anchor().name()).param("employee", employee, java.sql.Types.OTHER).param("start", start).param("days", step.days())
                 .query(LocalDate.class).single();
     }
@@ -208,6 +214,7 @@ public class ProcessController {
         String name = db.sql("update process set employee_id = :employee where id = :id returning name").param("employee", body.employeeId()).param("id", id)
                 .query(String.class).optional().orElseThrow(ApiException::notFound);
         db.sql("update task set employee_id = :employee where process_id = :id").param("employee", body.employeeId()).param("id", id).update();
+        db.sql("update document set employee_id = :employee where process_id = :id").param("employee", body.employeeId()).param("id", id).update();
         audit.record("PROCESS_LINKED", "PROCESS", id, Map.of("name", name));
     }
 
@@ -231,8 +238,8 @@ public class ProcessController {
     @ResponseStatus(HttpStatus.CREATED)
     public Created create(@Valid @RequestBody TemplateBody body) {
         return new Created(save("""
-                insert into process_template (tenant_id, name, description, active, steps, fields, request_assignee_id)
-                values (ctx_tenant(), :name, :description, :active, cast(:steps as jsonb), cast(:fields as jsonb), :request) returning id""", null, body));
+                insert into process_template (tenant_id, name, description, active, steps, fields, request_assignee_id, required_documents)
+                values (ctx_tenant(), :name, :description, :active, cast(:steps as jsonb), cast(:fields as jsonb), :request, :documents) returning id""", null, body));
     }
 
     /** Processos já iniciados não mudam. */
@@ -242,12 +249,15 @@ public class ProcessController {
     public void update(@PathVariable UUID id, @Valid @RequestBody TemplateBody body) {
         save("""
                 update process_template set name = :name, description = :description, active = :active, steps = cast(:steps as jsonb), fields = cast(:fields as jsonb),
-                    request_assignee_id = :request where id = :id returning id""", id, body);
+                    request_assignee_id = :request, required_documents = :documents where id = :id returning id""", id, body);
     }
 
     private UUID save(String sql, UUID id, TemplateBody body) {
         var fields = body.fields() == null ? List.<CustomField>of() : body.fields();
         if (fields.stream().map(f -> f.label().trim().toLowerCase()).distinct().count() < fields.size()) throw ApiException.invalid("Há campos com o mesmo nome.");
+        var documents = body.requiredDocuments() == null ? List.<UUID>of() : body.requiredDocuments().stream().distinct().toList();
+        if (!documents.isEmpty() && db.sql("select count(*) from document_category where id = any(:ids)").param("ids", documents.toArray(UUID[]::new)).query(Long.class).single() != documents.size())
+            throw ApiException.invalid("Escolha categorias de documento que existam.");
         if (body.requestAssigneeId() != null) tasks.assertPeople(body.requestAssigneeId(), null);
         if (id != null && fields.stream().anyMatch(CustomField::required)) {
             var users = db.sql("select name from automation where active and exists (select 1 from jsonb_array_elements(actions) x where x ->> 'templateId' = :id)")
@@ -256,7 +266,7 @@ public class ProcessController {
         }
         try {
             UUID saved = db.sql(sql).param("id", id, java.sql.Types.OTHER).param("name", body.name().trim()).param("description", body.description() == null ? "" : body.description().trim())
-                    .param("request", body.requestAssigneeId(), java.sql.Types.OTHER).param("active", body.active()).param("steps", json.writeValueAsString(body.steps())).param("fields", json.writeValueAsString(fields))
+                    .param("documents", documents.toArray(UUID[]::new)).param("request", body.requestAssigneeId(), java.sql.Types.OTHER).param("active", body.active()).param("steps", json.writeValueAsString(body.steps())).param("fields", json.writeValueAsString(fields))
                     .query(UUID.class).optional().orElseThrow(ApiException::notFound);
             audit.record("PROCESS_TEMPLATE_SAVED", "PROCESS_TEMPLATE", saved, Map.of("name", body.name().trim()));
             return saved;
@@ -269,6 +279,6 @@ public class ProcessController {
         return db.sql("select * from process_template " + where + " order by active desc, lower(name)").param("id", id == null ? null : id, java.sql.Types.OTHER)
                 .query((rs, i) -> new Template(rs.getObject("id", UUID.class), rs.getString("name"), rs.getString("description"), rs.getBoolean("active"),
                         json.readValue(rs.getString("steps"), new TypeReference<>() {}), json.readValue(rs.getString("fields"), new TypeReference<>() {}),
-                        rs.getObject("request_assignee_id", UUID.class))).list();
+                        rs.getObject("request_assignee_id", UUID.class), List.of((UUID[]) rs.getArray("required_documents").getArray()))).list();
     }
 }

@@ -174,7 +174,8 @@ public class AutomationService {
                 String origin = "Criada pela automação " + a.name() + ".";
                 String description = action.description() == null || action.description().isBlank() ? origin : action.description().trim() + "\n\n" + origin;
                 tasks.create(new TaskService.Draft(action.text(), description, action.priority() == null ? TaskService.Priority.NORMAL : action.priority(),
-                        db.sql("select to_business_day(brazil_today() + :days, 1)").param("days", action.days()).query(LocalDate.class).single(), null, action.assigneeId(), List.of(), List.of(), subject.employeeId(), false), null, null);
+                        db.sql("select to_business_day(brazil_today() + :days, 1, ctx_tenant(), (select unit_id from employee where id = :employee))")
+                                .param("days", action.days()).param("employee", subject.employeeId(), java.sql.Types.OTHER).query(LocalDate.class).single(), null, action.assigneeId(), List.of(), List.of(), subject.employeeId(), false), null, null);
                 yield "Tarefa criada.";
             }
             case START_PROCESS -> {
@@ -200,6 +201,10 @@ public class AutomationService {
             case EMPLOYEE_CREATED, EMPLOYEE_CHANGED, EMPLOYEE_DATE -> new Subject(id, "/pessoas/" + id);
             case IMPORT_DONE -> new Subject(null, "/integracoes/importacoes/" + id);
             case MONTHLY -> new Subject(null, "/tarefas");
+            case DOCUMENT_DATE -> {
+                UUID employee = employeeOf("document", id);
+                yield new Subject(employee, employee == null ? "/documentos" : "/pessoas/" + employee);
+            }
             case CONNECTOR_FAILED -> new Subject(null, "/integracoes/conexao/" + id);
             case TASK_OVERDUE -> new Subject(employeeOf("task", id), "/tarefas/" + id);
             case PROCESS_FINISHED -> new Subject(employeeOf("process", id), "/processos/" + id);

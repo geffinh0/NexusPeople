@@ -28,6 +28,7 @@ public enum EmployeeField {
     BIRTH_DATE("Nascimento", Type.DATE, true, null),
     EMERGENCY_CONTACT("Contato de emergência", Type.TEXT, true, null),
     MANAGER("Gestor direto", Type.TEXT, false, null),
+    TRIAL_FIRST_ENDS_ON("Fim do 1º período de experiência", Type.DATE, false, null),
     TRIAL_ENDS_ON("Fim da experiência", Type.DATE, false, null),
     VACATION_LIMIT("Limite para tirar férias", Type.DATE, false, null),
     VACATION_STARTS_ON("Início das férias marcadas", Type.DATE, false, null),
@@ -58,7 +59,7 @@ public enum EmployeeField {
     /** Datas com prazo, que aparecem em Vencimentos e podem iniciar automações. */
     public boolean deadline() {
         return switch (this) {
-            case TRIAL_ENDS_ON, VACATION_LIMIT, VACATION_STARTS_ON, MEDICAL_EXAM_DUE, LEAVE_ENDS_ON -> true;
+            case TRIAL_FIRST_ENDS_ON, TRIAL_ENDS_ON, VACATION_LIMIT, VACATION_STARTS_ON, MEDICAL_EXAM_DUE, LEAVE_ENDS_ON -> true;
             default -> false;
         };
     }

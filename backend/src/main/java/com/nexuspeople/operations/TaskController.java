@@ -36,7 +36,7 @@ public class TaskController {
     record Page(List<Row> items, long total) {}
     record Event(String kind, String body, String actor, OffsetDateTime createdAt) {}
     record Detail(Row task, String description, String recurrence, UUID createdBy, String creator, OffsetDateTime createdAt, List<UUID> participants,
-                  List<TaskService.Item> items, List<Event> events, boolean canEdit, boolean canWork, boolean canDecide, Context process) {}
+                  List<TaskService.Item> items, List<Event> events, boolean canEdit, boolean canWork, boolean canDecide, boolean ownRequest, Context process) {}
     /** O que quem trabalha em uma etapa precisa saber do processo. openBefore: etapas anteriores ainda abertas. */
     record Context(String template, UUID startedBy, String starter, Map<String, String> fields, int hidden, List<String> openBefore) {}
     record Load(UUID id, String name, long open, long overdue, long week) {}
@@ -126,15 +126,16 @@ public class TaskController {
         var me = Actor.require();
         boolean manages = me.can(Permission.TASKS_MANAGE);
         return db.sql("""
-                select t.description, t.recurrence, t.created_by, coalesce(m.display_name, 'Administrador geral') as creator, t.created_at, t.participants, t.items
-                from task t left join membership m on m.user_id = t.created_by where t.id = :id""").param("id", id).query((rs, i) -> {
+                select t.description, t.recurrence, t.created_by, coalesce(m.display_name, 'Administrador geral') as creator, t.created_at, t.participants, t.items,
+                       """ + " " + TaskService.SELF_APPROVAL + """
+                        as own_request from task t left join membership m on m.user_id = t.created_by where t.id = :id""").param("id", id).query((rs, i) -> {
             UUID creator = rs.getObject("created_by", UUID.class);
             boolean responsible = me.userId().equals(row.assigneeId()), open = !row.status().equals("DONE") && !row.status().equals("CANCELLED");
             return new Detail(row, rs.getString("description"), rs.getString("recurrence"), creator, rs.getString("creator"), rs.getObject("created_at", OffsetDateTime.class),
                     Arrays.asList((UUID[]) rs.getArray("participants").getArray()), json.readValue(rs.getString("items"), new TypeReference<>() {}), events,
                     open && (manages || row.processId() == null && me.userId().equals(creator)),
                     row.decision() == null && (manages || responsible || row.processId() == null && me.userId().equals(creator)),
-                    open && row.approval() && responsible && !row.blocked(), context);
+                    open && row.approval() && responsible && !row.blocked(), rs.getBoolean("own_request"), context);
         }).single();
     }
 
