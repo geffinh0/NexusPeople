@@ -11,6 +11,7 @@ Camada que conecta os sistemas de RH que a empresa já usa. Visão, módulos e f
 - Fase 5, Conexões por API: endereço, credencial cifrada, páginas, teste, agendamento, novas tentativas, histórico e aviso de falha. Serve a qualquer API que devolva JSON; o que chega passa pela mesma conferência das planilhas. Sistemas da rede interna precisam estar em `NEXUS_INTERNAL_HOSTS`.
 - Fase 6, Automações: quando algo acontece (cadastro, mudança, data do colaborador, tarefa atrasada, processo encerrado, importação, falha de API), se atender às condições, cria tarefa, inicia processo ou avisa. Com histórico, sem repetição e com trava para cargas grandes.
 - Fase 6, Assistente: perguntas em português sobre quadro, turnover, tarefas, processos e integrações, respondidas com consultas feitas no acesso de quem pergunta. Propõe tarefas, que só existem se a pessoa confirmar. Vem desligado.
+- Fase 7, Expansão: só o que não depende de decisão comercial, como backup e instalação na tela inicial do celular (pelo navegador, com conexão). Conectores de fornecedores específicos, planos e cobrança seguem em aberto.
 
 A [Fase 0](docs/fase-0-levantamento.md) precisa ser preenchida com quem opera o RH.
 
@@ -22,6 +23,26 @@ docker compose up --build
 ```
 
 Abra http://localhost:8000, entre com o administrador geral definido no `.env`, crie uma empresa e use o link de convite para entrar nela. Em produção, coloque no mesmo servidor um proxy com HTTPS na frente da porta 8000, enviando `X-Forwarded-For` e `X-Forwarded-Proto`. Sem isso, a auditoria registra o mesmo IP para todos e o limite de tentativas de login passa a ser compartilhado.
+
+## Backup
+
+```bash
+sh infra/backup.sh /caminho/copias 30   # guarda 30 dias; agende no cron
+```
+
+Leve as cópias para fora do servidor, em local protegido: elas contêm dados pessoais. CPF e salário continuam cifrados e só abrem com a mesma `NEXUS_DATA_KEY`, que precisa ser guardada em outro lugar.
+
+Para restaurar, **substituindo o banco atual**, com o mesmo `.env`:
+
+```bash
+docker compose up -d db && docker compose stop api
+docker compose exec -T db dropdb -U postgres --if-exists --force nexus
+docker compose exec -T db createdb -U postgres -O nexus_owner nexus
+docker compose exec -T db pg_restore -U postgres -d nexus --exit-on-error < /caminho/copias/nexus-AAAAMMDD-HHMMSS.dump
+docker compose up -d
+```
+
+Ensaie a restauração em outra máquina antes de precisar dela.
 
 ## Desenvolver
 
@@ -52,7 +73,8 @@ cd frontend && npm install && npm run dev   # http://localhost:5173
 - Importação: até 10 MB e 10 mil linhas por arquivo. O formato `.xls` antigo precisa ser salvo como `.xlsx`. O arquivo fica cifrado enquanto é rascunho (até 24 h) e é apagado ao concluir; reprocessar é enviar de novo, o que não duplica ninguém.
 - Uma pessoa com dois contratos ao mesmo tempo na mesma fonte ainda não é suportada: a importação aponta o caso em vez de adivinhar.
 - Não há envio de e-mail: quem convida copia o link e o repassa. Pelo mesmo motivo não há "esqueci minha senha".
-- Backup, retenção de dados e atendimento a titulares (LGPD) ainda não estão implementados.
+- Retenção de dados e atendimento a titulares (LGPD) ainda não estão implementados: os prazos dependem do jurídico da empresa.
+- Automações olham datas até três dias para trás se o servidor ficar parado.
 - A chave de cifra não tem rotação automática; o formato gravado já é versionado para permitir isso.
 
 ## Assistente
