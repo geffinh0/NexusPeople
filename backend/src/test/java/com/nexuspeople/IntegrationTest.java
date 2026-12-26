@@ -75,6 +75,18 @@ abstract class IntegrationTest {
             }
         }
 
+        /** Corpo de um arquivo gerado, como texto. */
+        String download(String path, Object body) {
+            try {
+                var response = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post(path).with(csrf()).cookie(session)
+                        .contentType("application/json").content(json.writeValueAsString(body))).andReturn().getResponse();
+                if (response.getStatus() != 200) throw new AssertionError(response.getStatus() + " " + response.getContentAsString());
+                return response.getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        }
+
         Response upload(UUID source, String name, byte[] content) {
             try {
                 var response = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart("/api/imports")

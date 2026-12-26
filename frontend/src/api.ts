@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from './ui'
 
 export type Permission =
-  | 'PEOPLE_VIEW' | 'PEOPLE_EDIT' | 'PEOPLE_RESOLVE' | 'PEOPLE_SENSITIVE' | 'SOURCES_VIEW' | 'SOURCES_MANAGE' | 'IMPORTS_RUN'
+  | 'PEOPLE_VIEW' | 'PEOPLE_EDIT' | 'PEOPLE_RESOLVE' | 'PEOPLE_SENSITIVE' | 'SOURCES_VIEW' | 'SOURCES_MANAGE' | 'IMPORTS_RUN' | 'REPORTS_EXPORT' | 'VIEWS_SHARE'
   | 'ORG_MANAGE' | 'USERS_VIEW' | 'USERS_MANAGE' | 'ROLES_MANAGE' | 'COMPANY_MANAGE' | 'AUDIT_VIEW'
 
 export interface Session {
@@ -40,7 +40,7 @@ export class ApiError extends Error {
 
 const cookie = (name: string) => document.cookie.split('; ').find((c) => c.startsWith(name + '='))?.slice(name.length + 1)
 
-export async function api<T = void>(method: string, path: string, body?: unknown): Promise<T> {
+async function send(method: string, path: string, body?: unknown): Promise<Response> {
   let response: Response
   try {
     response = await fetch('/api' + path, {
@@ -54,8 +54,8 @@ export async function api<T = void>(method: string, path: string, body?: unknown
   } catch {
     throw new ApiError(0, 'Sem conexão com o servidor. Verifique a rede e tente de novo.')
   }
+  if (response.ok) return response
   const text = await response.text()
-  if (response.ok) return (text ? JSON.parse(text) : undefined) as T
   let detail: string | undefined
   try { detail = JSON.parse(text).detail } catch { /* resposta sem corpo JSON */ }
   const fallback: Record<number, string> = {
@@ -64,6 +64,24 @@ export async function api<T = void>(method: string, path: string, body?: unknown
   }
   const known = response.status === 422 || response.status === 409 || detail?.endsWith('.')
   throw new ApiError(response.status, (known && detail) || fallback[response.status] || 'Algo deu errado no servidor. Tente de novo em instantes.')
+}
+
+export async function api<T = void>(method: string, path: string, body?: unknown): Promise<T> {
+  const text = await (await send(method, path, body)).text()
+  return (text ? JSON.parse(text) : undefined) as T
+}
+
+export function saveFile(content: Blob, name: string) {
+  const link = document.createElement('a')
+  link.href = URL.createObjectURL(content)
+  link.download = name
+  link.click()
+  URL.revokeObjectURL(link.href)
+}
+
+export async function download(path: string, body: unknown) {
+  const response = await send('POST', path, body)
+  saveFile(await response.blob(), /filename="([^"]+)"/.exec(response.headers.get('Content-Disposition') ?? '')?.[1] ?? 'arquivo')
 }
 
 export const useApi = <T>(path: string, enabled = true) =>

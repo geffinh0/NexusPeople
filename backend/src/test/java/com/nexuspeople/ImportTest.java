@@ -106,7 +106,7 @@ class ImportTest extends IntegrationTest {
         assertThat(secret.get("SALARY").get(source.toString()).asString()).isEqualTo("3200.00");
 
         assertThat(c.get("/api/people/" + joao + "/history").get(0).get("file").asString()).isEqualTo("folha.csv");
-        assertThat(c.get("/api/people?import=" + draft.id).get("total").asInt()).isEqualTo(2);
+        assertThat(c.get("/api/people?importId=" + draft.id).get("total").asInt()).isEqualTo(2);
         assertThat(c.get("/api/audit?action=IMPORT_DONE").toString()).contains("folha.csv").doesNotContain("SILVA");
         assertThat(c.get("/api/overview").get("onLeave").asInt()).isEqualTo(1);
     }

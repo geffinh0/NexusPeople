@@ -2,7 +2,7 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
-import { api, useApi, useCan, useSave, useStructure, type Source } from '../api'
+import { api, saveFile, useApi, useCan, useSave, useStructure, type Source } from '../api'
 import { ago, formatDateTime, plural, STATUS } from '../format'
 import { Button, Empty, ErrorNote, Input, Loaded, PageHead, Select, SourceTag, Status } from '../ui'
 import { FIELDS } from './People'
@@ -297,17 +297,13 @@ function Result({ run }: { run: Run }) {
     // Aspas e apóstrofo impedem que o Excel execute um texto do arquivo como fórmula.
     const safe = (v: string | number | null) => { const t = String(v ?? ''); return `"${(/^[=+\-@\t\r]/.test(t) ? "'" : '') + t.replaceAll('"', '""')}"` }
     const text = [['Linha', 'Matrícula', 'Nome', 'Motivo'], ...list.map((i) => [i.line, i.externalId, i.name, i.messages.join(' ')])].map((r) => r.map(safe).join(';')).join('\r\n')
-    const link = document.createElement('a')
-    link.href = URL.createObjectURL(new Blob(['\uFEFF' + text], { type: 'text/csv;charset=utf-8' }))
-    link.download = `pendencias-${run.fileName.replace(/\.\w+$/, '')}.csv`
-    link.click()
-    URL.revokeObjectURL(link.href)
+    saveFile(new Blob(['\uFEFF' + text], { type: 'text/csv;charset=utf-8' }), `pendencias-${run.fileName.replace(/\.\w+$/, '')}.csv`)
   }
   return (
     <>
       <Link className="back" to="/integracoes/importacoes">← Importações</Link>
       <PageHead title={run.fileName} lead={<><SourceTag id={run.sourceId} name={run.sourceName} /> Importado por {run.actor} em {formatDateTime(run.finishedAt!)}</>}>
-        {can('PEOPLE_VIEW') && <Link className="btn btn-primary" to={'/pessoas?import=' + run.id}>Ver colaboradores</Link>}
+        {can('PEOPLE_VIEW') && <Link className="btn btn-primary" to={'/pessoas?importId=' + run.id}>Ver colaboradores</Link>}
       </PageHead>
       <dl className="result">
         {([['Novos', run.created], ['Atualizados', run.updated], ['Sem mudança', run.unchanged], ['Ignoradas', run.skipped], ['Não importadas', left]] as const).map(([t, n]) => <div key={t}><dt>{t}</dt><dd>{n.toLocaleString('pt-BR')}</dd></div>)}

@@ -4,7 +4,10 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+
+import java.util.UUID;
 
 @RestController
 @Transactional(readOnly = true)
@@ -18,10 +21,11 @@ public class OverviewController {
 
     @GetMapping("/api/overview")
     @PreAuthorize("hasAuthority('PEOPLE_VIEW')")
-    public People people() {
+    public People people(@RequestParam(required = false) UUID department, @RequestParam(required = false) UUID unit) {
+        var filter = PeopleFilter.of(department, unit);
         return db.sql("select count(*) filter (where e.status = 'ACTIVE') as active, count(*) filter (where e.status = 'ON_LEAVE') as on_leave,"
                 + " count(*) filter (where e.status = 'TERMINATED') as terminated, count(*) filter (where e.open_conflicts <> '{}') as conflicts,"
-                + " count(*) filter (where " + PeopleController.INCOMPLETE + ") as incomplete from employee e where true" + PeopleController.scopeFilter())
-                .params(PeopleController.scopeParams()).query(People.class).single();
+                + " count(*) filter (where " + PeopleFilter.INCOMPLETE + ") as incomplete from employee e" + filter.where())
+                .params(filter.params()).query(People.class).single();
     }
 }

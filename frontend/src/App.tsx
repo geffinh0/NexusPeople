@@ -9,6 +9,7 @@ import { Overview } from './pages/Overview'
 import { NewPerson, People } from './pages/People'
 import { PersonPage } from './pages/Person'
 import { Platform } from './pages/Platform'
+import { Reports } from './pages/Reports'
 import { Authorities, Sources } from './pages/Sources'
 import { Empty, Loaded, Logo } from './ui'
 
@@ -30,6 +31,7 @@ export function App() {
             <Route path="pessoas" element={<Need permission="PEOPLE_VIEW"><People /></Need>} />
             <Route path="pessoas/nova" element={<Need permission="PEOPLE_EDIT"><NewPerson /></Need>} />
             <Route path="pessoas/:id" element={<Need permission="PEOPLE_VIEW"><PersonPage /></Need>} />
+            <Route path="relatorios" element={<Need permission="PEOPLE_VIEW"><Reports /></Need>} />
             <Route path="integracoes" element={<Need permission="SOURCES_VIEW"><Tabs base="/integracoes" items={[['', 'Fontes de dados'], ['importacoes', 'Importações'], ['oficiais', 'Fonte oficial por campo']]} /></Need>}>
               <Route index element={<Sources />} />
               <Route path="importacoes" element={<Imports />} />
@@ -99,6 +101,7 @@ function Shell({ session }: { session: Session }) {
   const links = [
     can('PEOPLE_VIEW') && ['/', 'Visão geral'],
     can('PEOPLE_VIEW') && ['/pessoas', 'Pessoas'],
+    can('PEOPLE_VIEW') && ['/relatorios', 'Relatórios'],
     can('SOURCES_VIEW') && ['/integracoes', 'Integrações'],
     admin && ['/administracao/' + admin[0], 'Administração'],
     session.user!.platformAdmin && ['/plataforma', 'Plataforma'],

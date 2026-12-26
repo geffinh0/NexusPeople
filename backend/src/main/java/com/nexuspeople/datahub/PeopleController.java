@@ -30,7 +30,6 @@ import java.util.UUID;
 public class PeopleController {
     static final int PAGE_SIZE = 50;
     static final String MASK = "••••••";
-    static final String INCOMPLETE = "(e.department_id is null or e.unit_id is null or e.job_position_id is null or e.hired_on is null or e.cpf_index is null)";
 
     record Row(UUID id, String fullName, String status, LocalDate hiredOn, String department, String unit, String position,
                int conflicts, int sources, OffsetDateTime updatedAt) {}
@@ -59,51 +58,11 @@ public class PeopleController {
         this.audit = audit;
     }
 
-    /** Restrição por atributo do usuário. Vai em toda consulta a employee (alias e). */
-    static String scopeFilter() {
-        var me = Actor.require();
-        return (me.departmentIds().isEmpty() ? "" : " and e.department_id = any(:myDepartments)")
-                + (me.unitIds().isEmpty() ? "" : " and e.unit_id = any(:myUnits)");
-    }
-
-    static Map<String, Object> scopeParams() {
-        var me = Actor.require();
-        var params = new HashMap<String, Object>();
-        if (!me.departmentIds().isEmpty()) params.put("myDepartments", me.departmentIds().toArray(UUID[]::new));
-        if (!me.unitIds().isEmpty()) params.put("myUnits", me.unitIds().toArray(UUID[]::new));
-        return params;
-    }
-
     @GetMapping
     @PreAuthorize("hasAuthority('PEOPLE_VIEW')")
-    public Page list(@RequestParam(defaultValue = "") String q, @RequestParam(required = false) String status,
-                     @RequestParam(required = false) UUID department, @RequestParam(required = false) UUID unit,
-                     @RequestParam(required = false) UUID source,
-                     @RequestParam(name = "import", required = false) UUID importId, @RequestParam(defaultValue = "false") boolean conflicts,
-                     @RequestParam(defaultValue = "false") boolean incomplete, @RequestParam(defaultValue = "0") int page) {
-        var where = new StringBuilder(" where true").append(scopeFilter());
-        var params = scopeParams();
-        if (!q.isBlank()) {
-            where.append(" and (lower(e.full_name) like :q escape '!' or exists (select 1 from employee_external_id x"
-                    + " where x.employee_id = e.id and lower(x.external_id) = :exact))");
-            String exact = q.trim().toLowerCase();
-            params.put("exact", exact);
-            params.put("q", "%" + exact.replace("!", "!!").replace("%", "!%").replace("_", "!_") + "%");
-        }
-        if (status != null && !status.isBlank()) { where.append(" and e.status = :status"); params.put("status", status); }
-        if (department != null) { where.append(" and e.department_id = :department"); params.put("department", department); }
-        if (unit != null) { where.append(" and e.unit_id = :unit"); params.put("unit", unit); }
-        if (source != null) {
-            where.append(" and exists (select 1 from employee_claim c where c.employee_id = e.id and c.source_id = :source)");
-            params.put("source", source);
-        }
-        if (importId != null) {
-            where.append(" and exists (select 1 from employee_claim c where c.employee_id = e.id and c.import_id = :import)");
-            params.put("import", importId);
-        }
-        if (conflicts) where.append(" and e.open_conflicts <> '{}'");
-        if (incomplete) where.append(" and ").append(INCOMPLETE);
-
+    public Page list(PeopleFilter filter, @RequestParam(defaultValue = "0") int page) {
+        String where = filter.where();
+        var params = filter.params();
         long total = db.sql("select count(*) from employee e" + where).params(params).query(Long.class).single();
         var items = db.sql("""
                 select e.id, e.full_name, e.status, e.hired_on, d.name as department, u.name as unit, p.name as position,
@@ -249,12 +208,12 @@ public class PeopleController {
     }
 
     private void assertVisible(UUID id) {
-        if (db.sql("select 1 from employee e where e.id = :id" + scopeFilter()).params(scopeParams()).param("id", id)
+        if (db.sql("select 1 from employee e where e.id = :id" + PeopleFilter.scope()).params(PeopleFilter.scopeParams()).param("id", id)
                 .query(Integer.class).optional().isEmpty()) throw ApiException.notFound();
     }
 
     private void assertStillInScope(UUID id) {
-        if (db.sql("select 1 from employee e where e.id = :id" + scopeFilter()).params(scopeParams()).param("id", id)
+        if (db.sql("select 1 from employee e where e.id = :id" + PeopleFilter.scope()).params(PeopleFilter.scopeParams()).param("id", id)
                 .query(Integer.class).optional().isEmpty())
             throw ApiException.forbidden("O seu acesso é restrito; o colaborador precisa ficar em um dos seus departamentos e unidades.");
     }

@@ -8,6 +8,8 @@ public enum Permission {
     SOURCES_VIEW("Integrações", "Consultar fontes de dados"),
     SOURCES_MANAGE("Integrações", "Gerenciar fontes e definir a fonte oficial de cada campo"),
     IMPORTS_RUN("Integrações", "Importar planilhas de colaboradores"),
+    REPORTS_EXPORT("Análises", "Exportar relatórios"),
+    VIEWS_SHARE("Análises", "Compartilhar painéis e relatórios com a empresa"),
     ORG_MANAGE("Administração", "Gerenciar unidades, departamentos, cargos e centros de custo"),
     USERS_VIEW("Administração", "Consultar usuários e perfis"),
     USERS_MANAGE("Administração", "Convidar usuários e alterar acessos"),
