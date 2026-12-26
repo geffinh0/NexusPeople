@@ -67,7 +67,7 @@ function FirstSteps({ sources }: { sources?: Source[] }) {
     [can('ORG_MANAGE'), !!data && data.DEPARTMENTS.length > 0, '/administracao/estrutura', 'Cadastre a estrutura', 'Unidades, departamentos, cargos e centros de custo.'],
     [can('SOURCES_MANAGE'), !!sources?.some((s) => !s.builtin), '/integracoes', 'Registre os sistemas que a empresa já usa', 'Folha, ponto, benefícios: cada um é uma fonte de dados.'],
     [can('SOURCES_MANAGE'), false, '/integracoes/oficiais', 'Diga qual fonte manda em cada campo', 'Quando dois sistemas discordarem, a fonte oficial prevalece.'],
-    [can('PEOPLE_EDIT'), false, '/pessoas/nova', 'Cadastre o primeiro colaborador', 'Informe de qual fonte vieram os dados.'],
+    [can('IMPORTS_RUN'), false, '/integracoes/importacoes', 'Importe a primeira planilha', 'Uma exportação da folha é o melhor começo.'],
   ]
   return (
     <section>

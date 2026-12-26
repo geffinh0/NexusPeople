@@ -31,24 +31,30 @@ public class Vault {
 
     /** O contexto (empresa, colaborador, campo) é autenticado: um valor copiado para outra linha não decifra. */
     public String encrypt(String plain, String context) {
+        return VERSION + Base64.getEncoder().encodeToString(encrypt(plain.getBytes(StandardCharsets.UTF_8), context));
+    }
+
+    public byte[] encrypt(byte[] plain, String context) {
         try {
             byte[] iv = new byte[12];
             RANDOM.nextBytes(iv);
-            byte[] sealed = cipher(Cipher.ENCRYPT_MODE, iv, context).doFinal(plain.getBytes(StandardCharsets.UTF_8));
-            return VERSION + Base64.getEncoder().encodeToString(
-                    ByteBuffer.allocate(iv.length + sealed.length).put(iv).put(sealed).array());
+            byte[] sealed = cipher(Cipher.ENCRYPT_MODE, iv, context).doFinal(plain);
+            return ByteBuffer.allocate(iv.length + sealed.length).put(iv).put(sealed).array();
         } catch (GeneralSecurityException e) {
             throw new IllegalStateException(e);
         }
     }
 
     public String decrypt(String stored, String context) {
+        if (!stored.startsWith(VERSION)) throw new IllegalStateException("Versão de cifra desconhecida.");
+        return new String(decrypt(Base64.getDecoder().decode(stored.substring(VERSION.length())), context), StandardCharsets.UTF_8);
+    }
+
+    public byte[] decrypt(byte[] all, String context) {
         try {
-            if (!stored.startsWith(VERSION)) throw new IllegalStateException("Versão de cifra desconhecida.");
-            byte[] all = Base64.getDecoder().decode(stored.substring(VERSION.length()));
             byte[] iv = new byte[12];
             System.arraycopy(all, 0, iv, 0, 12);
-            return new String(cipher(Cipher.DECRYPT_MODE, iv, context).doFinal(all, 12, all.length - 12), StandardCharsets.UTF_8);
+            return cipher(Cipher.DECRYPT_MODE, iv, context).doFinal(all, 12, all.length - 12);
         } catch (GeneralSecurityException e) {
             throw new IllegalStateException("Não foi possível decifrar o valor. Verifique NEXUS_DATA_KEY.", e);
         }

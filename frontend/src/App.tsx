@@ -4,6 +4,7 @@ import { Link, Navigate, NavLink, Outlet, Route, Routes, useLocation, useNavigat
 import { api, useCan, useSession, type Permission, type Session } from './api'
 import { AcceptInvitation, Account, Login } from './pages/Access'
 import { AuditLog, Company, Roles, Structure, Users } from './pages/Admin'
+import { ImportPage, Imports } from './pages/Imports'
 import { Overview } from './pages/Overview'
 import { NewPerson, People } from './pages/People'
 import { PersonPage } from './pages/Person'
@@ -29,8 +30,10 @@ export function App() {
             <Route path="pessoas" element={<Need permission="PEOPLE_VIEW"><People /></Need>} />
             <Route path="pessoas/nova" element={<Need permission="PEOPLE_EDIT"><NewPerson /></Need>} />
             <Route path="pessoas/:id" element={<Need permission="PEOPLE_VIEW"><PersonPage /></Need>} />
-            <Route path="integracoes" element={<Need permission="SOURCES_VIEW"><Tabs base="/integracoes" items={[['', 'Fontes de dados'], ['oficiais', 'Fonte oficial por campo']]} /></Need>}>
+            <Route path="integracoes" element={<Need permission="SOURCES_VIEW"><Tabs base="/integracoes" items={[['', 'Fontes de dados'], ['importacoes', 'Importações'], ['oficiais', 'Fonte oficial por campo']]} /></Need>}>
               <Route index element={<Sources />} />
+              <Route path="importacoes" element={<Imports />} />
+              <Route path="importacoes/:id" element={<ImportPage />} />
               <Route path="oficiais" element={<Authorities />} />
             </Route>
             <Route path="administracao" element={<AdminTabs />}>
@@ -77,7 +80,7 @@ function Tabs({ base, items }: { base: string; items: [string, string][] }) {
   return (
     <>
       <nav className="tabs" aria-label="Seções">
-        {items.map(([to, text]) => <NavLink key={to} to={to ? `${base}/${to}` : base} end>{text}</NavLink>)}
+        {items.map(([to, text]) => <NavLink key={to} to={to ? `${base}/${to}` : base} end={!to}>{text}</NavLink>)}
       </nav>
       <Outlet />
     </>

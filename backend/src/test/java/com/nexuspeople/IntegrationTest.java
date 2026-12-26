@@ -75,6 +75,18 @@ abstract class IntegrationTest {
             }
         }
 
+        Response upload(UUID source, String name, byte[] content) {
+            try {
+                var response = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart("/api/imports")
+                        .file(new org.springframework.mock.web.MockMultipartFile("file", name, null, content)).param("sourceId", source.toString())
+                        .with(csrf()).cookie(session)).andReturn().getResponse();
+                String text = response.getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+                return new Response(response.getStatus(), text.isBlank() ? null : json.readTree(text), null);
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        }
+
         JsonNode get(String path) { return call("GET", path, null).expect(200).body(); }
         Response post(String path, Object body) { return call("POST", path, body); }
         Response put(String path, Object body) { return call("PUT", path, body); }

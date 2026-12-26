@@ -2,7 +2,12 @@
 
 Camada que conecta os sistemas de RH que a empresa já usa. Visão, módulos e fases estão no [documento mestre](docs/documento-mestre.md).
 
-**Estado: Fase 1 (Fundação).** Autenticação, empresas isoladas, usuários e perfis, estrutura organizacional, fontes de dados, base do Data Hub (origem de cada dado, divergências, fonte oficial) e auditoria. Importação de planilhas é a Fase 2. A [Fase 0](docs/fase-0-levantamento.md) precisa ser preenchida com quem opera o RH.
+**Estado:**
+
+- Fase 1, Fundação: autenticação, empresas isoladas, usuários e perfis, estrutura, fontes de dados, base do Data Hub (origem de cada dado, divergências, fonte oficial) e auditoria.
+- Fase 2, Importação: planilhas CSV e XLSX com reconhecimento de colunas, tradução de valores, prévia linha a linha, detecção de duplicidades, mapeamento guardado por fonte e histórico.
+
+A [Fase 0](docs/fase-0-levantamento.md) precisa ser preenchida com quem opera o RH.
 
 ## Rodar com Docker
 
@@ -39,6 +44,8 @@ cd frontend && npm install && npm run dev   # http://localhost:5173
 
 ## Limites conhecidos
 
+- Importação: até 10 MB e 10 mil linhas por arquivo. O formato `.xls` antigo precisa ser salvo como `.xlsx`. O arquivo fica cifrado enquanto é rascunho (até 24 h) e é apagado ao concluir; reprocessar é enviar de novo, o que não duplica ninguém.
+- Uma pessoa com dois contratos ao mesmo tempo na mesma fonte ainda não é suportada: a importação aponta o caso em vez de adivinhar.
 - Não há envio de e-mail: quem convida copia o link e o repassa. Pelo mesmo motivo não há "esqueci minha senha".
 - Backup, retenção de dados e atendimento a titulares (LGPD) ainda não estão implementados.
 - A chave de cifra não tem rotação automática; o formato gravado já é versionado para permitir isso.

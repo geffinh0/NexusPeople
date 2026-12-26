@@ -93,6 +93,7 @@ function Origin({ claim, official }: { claim: PersonField['claims'][number]; off
       <span title={formatDateTime(claim.receivedAt)}>{METHOD[claim.method]} {ago(claim.receivedAt)}</span>
       {official && <span>Fonte oficial</span>}
       {claim.decided && <span>Escolhido por uma pessoa</span>}
+      {claim.transformation && <span>{claim.transformation}</span>}
       {claim.stale && <span className="late">Desatualizado</span>}
     </p>
   )
@@ -139,7 +140,7 @@ function LinkDialog({ person, sources, onClose }: { person: Person; sources: Sou
   )
 }
 
-interface Change { id: number; at: string; label: string; source: string; kind: string; display: string | null; applied: boolean; actor: string | null }
+interface Change { id: number; at: string; label: string; source: string; kind: string; display: string | null; applied: boolean; actor: string | null; file: string | null }
 
 function History({ id }: { id: string }) {
   const [pages, setPages] = useState<Change[]>([])
@@ -158,7 +159,7 @@ function History({ id }: { id: string }) {
                 {all.map((c) => (
                   <li key={c.id}>
                     <p><b>{c.label}</b> {c.kind === 'REMOVED' ? <>retirado de {c.source}</> : <>{formatValue(type(c), c.display!)} <span className="muted">{c.kind === 'RESOLVED' ? 'passou a valer, de' : 'informado por'}</span> {c.source}</>}</p>
-                    <small><time title={formatDateTime(c.at)}>{ago(c.at)}</time>{c.actor && ` · ${c.actor}`}{c.kind === 'REPORTED' && !c.applied && ' · não alterou o valor em uso'}</small>
+                    <small><time title={formatDateTime(c.at)}>{ago(c.at)}</time>{c.actor && ` · ${c.actor}`}{c.file && ` · ${c.file}`}{c.kind === 'REPORTED' && !c.applied && ' · não alterou o valor em uso'}</small>
                   </li>
                 ))}
               </ol>

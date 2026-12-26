@@ -41,12 +41,12 @@ public class PeopleController {
     record External(@NotNull UUID sourceId, @NotBlank(message = "Informe o identificador.") @Size(max = 100) String externalId) {}
     record ExternalView(UUID sourceId, String sourceName, String externalId) {}
     record ClaimView(UUID sourceId, String sourceName, String value, String display, String method, OffsetDateTime receivedAt,
-                     boolean selected, boolean decided, boolean stale) {}
+                     boolean selected, boolean decided, boolean stale, String transformation) {}
     record FieldView(EmployeeField field, String label, EmployeeField.Type type, boolean sensitive, boolean conflict,
                      UUID officialSourceId, List<ClaimView> claims) {}
     record Person(UUID id, String fullName, String status, List<FieldView> fields, List<ExternalView> externalIds,
                   OffsetDateTime createdAt, OffsetDateTime updatedAt) {}
-    record Change(long id, OffsetDateTime at, String label, String source, String kind, String display, boolean applied, String actor) {}
+    record Change(long id, OffsetDateTime at, String label, String source, String kind, String display, boolean applied, String actor, String file) {}
     record Created(UUID id) {}
 
     private final JdbcClient db;
@@ -78,7 +78,8 @@ public class PeopleController {
     @PreAuthorize("hasAuthority('PEOPLE_VIEW')")
     public Page list(@RequestParam(defaultValue = "") String q, @RequestParam(required = false) String status,
                      @RequestParam(required = false) UUID department, @RequestParam(required = false) UUID unit,
-                     @RequestParam(required = false) UUID source, @RequestParam(defaultValue = "false") boolean conflicts,
+                     @RequestParam(required = false) UUID source,
+                     @RequestParam(name = "import", required = false) UUID importId, @RequestParam(defaultValue = "false") boolean conflicts,
                      @RequestParam(defaultValue = "false") boolean incomplete, @RequestParam(defaultValue = "0") int page) {
         var where = new StringBuilder(" where true").append(scopeFilter());
         var params = scopeParams();
@@ -95,6 +96,10 @@ public class PeopleController {
         if (source != null) {
             where.append(" and exists (select 1 from employee_claim c where c.employee_id = e.id and c.source_id = :source)");
             params.put("source", source);
+        }
+        if (importId != null) {
+            where.append(" and exists (select 1 from employee_claim c where c.employee_id = e.id and c.import_id = :import)");
+            params.put("import", importId);
         }
         if (conflicts) where.append(" and e.open_conflicts <> '{}'");
         if (incomplete) where.append(" and ").append(INCOMPLETE);
@@ -117,7 +122,8 @@ public class PeopleController {
     public Created create(@Valid @RequestBody NewPerson body) {
         assertCanWrite(body.values());
         assertSource(body.sourceId());
-        UUID id = hub.create(body.sourceId(), "MANUAL", body.values());
+        UUID id = hub.create(EmployeeHub.Origin.manual(body.sourceId()), body.values());
+        hub.received(body.sourceId());
         if (body.externalId() != null && !body.externalId().isBlank()) link(id, body.sourceId(), body.externalId());
         assertStillInScope(id);
         audit.record("PERSON_CREATED", "PERSON", id, Map.of("fields", body.values().keySet()));
@@ -139,7 +145,8 @@ public class PeopleController {
             String value = field.sensitive ? null : rs.getString("value");
             claims.computeIfAbsent(field, f -> new java.util.ArrayList<>()).add(new ClaimView(rs.getObject("source_id", UUID.class),
                     rs.getString("source_name"), value, field.sensitive ? MASK : display(field, value, names), rs.getString("method"),
-                    rs.getObject("received_at", OffsetDateTime.class), rs.getBoolean("selected"), rs.getBoolean("decided"), rs.getBoolean("stale")));
+                    rs.getObject("received_at", OffsetDateTime.class), rs.getBoolean("selected"), rs.getBoolean("decided"), rs.getBoolean("stale"),
+                    rs.getString("transformation")));
         });
         record Head(String fullName, String status, String[] openConflicts, OffsetDateTime createdAt, OffsetDateTime updatedAt) {}
         var head = db.sql("select * from employee where id = :id").param("id", id)
@@ -177,7 +184,8 @@ public class PeopleController {
         assertVisible(id);
         var names = references();
         return db.sql("""
-                select h.*, s.name as source_name, coalesce(m.display_name, u.email) as actor from employee_change h
+                select h.*, s.name as source_name, coalesce(m.display_name, u.email) as actor, i.file_name from employee_change h
+                left join import_run i on i.id = h.import_id
                 join data_source s on s.id = h.source_id left join app_user u on u.id = h.actor_id
                 left join membership m on m.user_id = h.actor_id and m.tenant_id = h.tenant_id
                 where h.employee_id = :id and (cast(:before as bigint) is null or h.id < cast(:before as bigint))
@@ -187,7 +195,7 @@ public class PeopleController {
                     String value = rs.getString("value");
                     return new Change(rs.getLong("id"), rs.getObject("at", OffsetDateTime.class), field.label, rs.getString("source_name"),
                             rs.getString("kind"), value == null ? null : field.sensitive ? MASK : display(field, value, names),
-                            rs.getBoolean("applied"), rs.getString("actor"));
+                            rs.getBoolean("applied"), rs.getString("actor"), rs.getString("file_name"));
                 }).list();
     }
 
@@ -198,7 +206,8 @@ public class PeopleController {
         assertVisible(id);
         assertCanWrite(body.values());
         assertSource(body.sourceId());
-        hub.record(id, body.sourceId(), "MANUAL", body.values());
+        hub.record(id, EmployeeHub.Origin.manual(body.sourceId()), body.values());
+        hub.received(body.sourceId());
         assertStillInScope(id);
         audit.record("PERSON_CHANGED", "PERSON", id, Map.of("fields", body.values().keySet()));
     }
@@ -236,11 +245,7 @@ public class PeopleController {
     }
 
     private void link(UUID id, UUID sourceId, String externalId) {
-        int inserted = db.sql("""
-                insert into employee_external_id (tenant_id, source_id, external_id, employee_id)
-                values (ctx_tenant(), :source, :external, :id) on conflict do nothing""")
-                .param("source", sourceId).param("external", externalId.trim()).param("id", id).update();
-        if (inserted == 0) throw ApiException.conflict("Este identificador já está ligado a um colaborador nesta fonte.");
+        if (!hub.link(id, sourceId, externalId.trim())) throw ApiException.conflict("Este identificador já está ligado a um colaborador nesta fonte.");
     }
 
     private void assertVisible(UUID id) {

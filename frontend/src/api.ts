@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from './ui'
 
 export type Permission =
-  | 'PEOPLE_VIEW' | 'PEOPLE_EDIT' | 'PEOPLE_RESOLVE' | 'PEOPLE_SENSITIVE' | 'SOURCES_VIEW' | 'SOURCES_MANAGE'
+  | 'PEOPLE_VIEW' | 'PEOPLE_EDIT' | 'PEOPLE_RESOLVE' | 'PEOPLE_SENSITIVE' | 'SOURCES_VIEW' | 'SOURCES_MANAGE' | 'IMPORTS_RUN'
   | 'ORG_MANAGE' | 'USERS_VIEW' | 'USERS_MANAGE' | 'ROLES_MANAGE' | 'COMPANY_MANAGE' | 'AUDIT_VIEW'
 
 export interface Session {
@@ -22,7 +22,7 @@ export interface StructureItem { id: string; name: string; code: string | null; 
 export type FieldType = 'TEXT' | 'CPF' | 'EMAIL' | 'STATUS' | 'DATE' | 'REFERENCE' | 'MONEY'
 export interface Claim {
   sourceId: string; sourceName: string; value: string | null; display: string; method: string; receivedAt: string
-  selected: boolean; decided: boolean; stale: boolean
+  selected: boolean; decided: boolean; stale: boolean; transformation: string | null
 }
 export interface PersonField {
   field: string; label: string; type: FieldType; sensitive: boolean; conflict: boolean
@@ -46,10 +46,10 @@ export async function api<T = void>(method: string, path: string, body?: unknown
     response = await fetch('/api' + path, {
       method,
       headers: {
-        ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+        ...(body === undefined || body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
         ...(method === 'GET' ? {} : { 'X-XSRF-TOKEN': cookie('XSRF-TOKEN') ?? '' }),
       },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: body === undefined || body instanceof FormData ? body : JSON.stringify(body),
     })
   } catch {
     throw new ApiError(0, 'Sem conexão com o servidor. Verifique a rede e tente de novo.')
@@ -75,7 +75,7 @@ export function useSave<V, R = void>(run: (value: V) => Promise<R>, message?: st
   return useMutation({
     mutationFn: run,
     onSuccess: async (result) => {
-      await client.invalidateQueries()
+      await client.invalidateQueries({ predicate: (q) => q.queryKey[0] !== 'import-preview' })
       if (message) toast(message)
       done?.(result)
     },

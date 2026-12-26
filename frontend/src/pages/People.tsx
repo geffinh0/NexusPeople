@@ -41,6 +41,7 @@ export function People() {
         <Select label="Departamento" empty="Todos" options={options('DEPARTMENTS')} value={params.get('department') ?? ''} onChange={(e) => set('department', e.target.value)} />
         <Select label="Unidade" empty="Todas" options={options('UNITS')} value={params.get('unit') ?? ''} onChange={(e) => set('unit', e.target.value)} />
         {sources.data && <Select label="Fonte" empty="Todas" options={sources.data.map((s) => [s.id, s.name])} value={params.get('source') ?? ''} onChange={(e) => set('source', e.target.value)} />}
+        {params.get('import') && <Button onClick={() => set('import', '')}>Só desta importação ×</Button>}
         <label className="toggle"><input type="checkbox" checked={params.get('conflicts') === 'true'} onChange={(e) => set('conflicts', e.target.checked ? 'true' : '')} />Com divergência</label>
         <label className="toggle"><input type="checkbox" checked={params.get('incomplete') === 'true'} onChange={(e) => set('incomplete', e.target.checked ? 'true' : '')} />Incompletos</label>
       </div>

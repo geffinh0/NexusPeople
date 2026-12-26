@@ -11,10 +11,15 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.EnumMap;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -26,11 +31,24 @@ import java.util.stream.Collectors;
  *   <li>o da fonte oficial do campo, se ela informou o campo;</li>
  *   <li>senão, o valor que já estava em uso. Fontes diferentes geram divergência, nunca sobrescrita silenciosa.</li>
  * </ol>
+ *
+ * <p>As regras rodam em memória e a gravação é feita em lotes, para suportar arquivos com milhares de linhas.
  */
 @Service
 @Transactional(propagation = Propagation.MANDATORY)
 public class EmployeeHub {
-    record Claim(EmployeeField field, UUID sourceId, String value, String compareKey, boolean selected, boolean decided) {}
+    private static final int BATCH = 500;
+
+    public record Claim(EmployeeField field, UUID sourceId, String value, String compareKey, boolean selected, boolean decided) {
+        Claim with(boolean selected, boolean decided) { return new Claim(field, sourceId, value, compareKey, selected, decided); }
+    }
+
+    /** De onde vem o dado e por qual caminho. */
+    public record Origin(UUID sourceId, String method, UUID importId) {
+        public static Origin manual(UUID sourceId) { return new Origin(sourceId, "MANUAL", null); }
+    }
+
+    private record Change(EmployeeField field, String kind, String value, boolean applied) {}
 
     private final JdbcClient db;
     private final Vault vault;
@@ -40,87 +58,222 @@ public class EmployeeHub {
         this.vault = vault;
     }
 
-    public UUID create(UUID sourceId, String method, Map<EmployeeField, String> values) {
-        String name = EmployeeField.FULL_NAME.normalize(values.get(EmployeeField.FULL_NAME));
-        if (name == null) throw ApiException.invalid("Informe o nome completo.");
-        UUID id = db.sql("insert into employee (tenant_id, full_name) values (ctx_tenant(), :name) returning id")
-                .param("name", name).query(UUID.class).single();
-        var complete = new EnumMap<>(values);
-        if (EmployeeField.STATUS.normalize(values.get(EmployeeField.STATUS)) == null) complete.put(EmployeeField.STATUS, "ACTIVE");
-        record(id, sourceId, method, complete);
-        return id;
+    /**
+     * O que um registro da fonte diz sobre uma pessoa.
+     *
+     * @param employeeId      nulo para cadastrar alguém novo
+     * @param values          campo ausente não é tocado; vazio retira a declaração da fonte
+     * @param transformations por campo, o que foi feito com o valor original (nunca inclui valores sensíveis)
+     */
+    public record Entry(UUID employeeId, Map<EmployeeField, String> values, Map<EmployeeField, String> transformations) {}
+
+    /** O estado de uma pessoa enquanto as regras são aplicadas. */
+    private record State(UUID employeeId, List<Claim> before, List<Claim> claims, List<Change> changes) {}
+
+    public UUID create(Origin origin, Map<EmployeeField, String> values) {
+        return recordAll(origin, List.of(new Entry(null, values, Map.of()))).getFirst();
     }
 
-    /** Registra o que a fonte declara. Campo ausente no mapa não é tocado; vazio retira a declaração da fonte. */
-    public void record(UUID employeeId, UUID sourceId, String method, Map<EmployeeField, String> values) {
-        lock(employeeId);
-        var claims = claims(employeeId);
-        for (var entry : values.entrySet()) {
-            var field = entry.getKey();
-            String value = field.normalize(entry.getValue());
-            if (value != null && field.type == EmployeeField.Type.REFERENCE) assertReference(field, value);
-            var previous = claims.stream().filter(c -> c.field() == field && c.sourceId().equals(sourceId)).findFirst();
-            String key = value == null ? null : compareKey(field, value);
+    public void record(UUID employeeId, Origin origin, Map<EmployeeField, String> values) {
+        recordAll(origin, List.of(new Entry(employeeId, values, Map.of())));
+    }
 
-            if (value == null) {
-                if (previous.isEmpty()) continue;
-                db.sql("delete from employee_claim where employee_id = :e and field = :f and source_id = :s")
-                        .param("e", employeeId).param("f", field.name()).param("s", sourceId).update();
-            } else if (previous.isPresent() && previous.get().compareKey().equals(key)) {
-                // Mesmo valor confirmado pela fonte: só a data de recebimento muda.
-                db.sql("update employee_claim set received_at = now(), method = :m where employee_id = :e and field = :f and source_id = :s")
-                        .param("m", method).param("e", employeeId).param("f", field.name()).param("s", sourceId).update();
-                continue;
-            } else {
-                db.sql("""
-                        insert into employee_claim (tenant_id, employee_id, field, source_id, value, compare_key, method)
-                        values (ctx_tenant(), :e, :f, :s, :v, :k, :m)
-                        on conflict (employee_id, field, source_id) do update
-                        set value = excluded.value, compare_key = excluded.compare_key, method = excluded.method, received_at = now()""")
-                        .param("e", employeeId).param("f", field.name()).param("s", sourceId)
-                        .param("v", seal(employeeId, field, value)).param("k", key).param("m", method).update();
-            }
-            // Um dado novo reabre qualquer decisão tomada sobre os valores antigos.
-            db.sql("update employee_claim set decided = false where employee_id = :e and field = :f")
-                    .param("e", employeeId).param("f", field.name()).update();
-            UUID winner = resolve(employeeId, field);
-            log(employeeId, field, sourceId, value == null ? "REMOVED" : "REPORTED",
-                    value == null ? null : seal(employeeId, field, value), sourceId.equals(winner));
+    /** Registra o que a fonte declara sobre várias pessoas, cada uma no máximo uma vez. Devolve os ids na mesma ordem. */
+    public List<UUID> recordAll(Origin origin, List<Entry> entries) {
+        var ids = new ArrayList<UUID>();
+        for (int i = 0; i < entries.size(); i += BATCH) {
+            if (i == BATCH) db.sql("select prepare_first_load()").query().listOfRows();
+            ids.addAll(recordBatch(origin, entries.subList(i, Math.min(i + BATCH, entries.size()))));
         }
+        return ids;
+    }
+
+    private List<UUID> recordBatch(Origin origin, List<Entry> entries) {
+        var ids = new ArrayList<UUID>();
+        var newIds = new ArrayList<UUID>();
+        var newNames = new ArrayList<String>();
+        for (var entry : entries) {
+            if (entry.employeeId() != null) { ids.add(entry.employeeId()); continue; }
+            String name = EmployeeField.FULL_NAME.normalize(entry.values().get(EmployeeField.FULL_NAME));
+            if (name == null) throw ApiException.invalid("Informe o nome completo.");
+            newIds.add(UUID.randomUUID());
+            newNames.add(name);
+            ids.add(newIds.getLast());
+        }
+        if (!newIds.isEmpty()) db.sql("insert into employee (id, tenant_id, full_name) select id, ctx_tenant(), name from unnest(:ids, :names) as x (id, name)")
+                .param("ids", newIds.toArray(UUID[]::new)).param("names", newNames.toArray(String[]::new)).update();
+        lock(entries.stream().map(Entry::employeeId).filter(Objects::nonNull).toList());
+
+        var official = authorities();
+        var claims = claims(ids);
+        UUID source = origin.sourceId();
+        var references = new EnumMap<EmployeeField, Set<String>>(EmployeeField.class);
+        var states = new ArrayList<State>();
+        var confirmed = new Rows();
+        var removed = new Rows();
+        var transformations = new HashMap<UUID, Map<EmployeeField, String>>();
+        for (int i = 0; i < entries.size(); i++) {
+            var entry = entries.get(i);
+            var state = new State(ids.get(i), List.copyOf(claims.get(ids.get(i))), claims.get(ids.get(i)), new ArrayList<>());
+            var values = new EnumMap<>(entry.values());
+            if (entry.employeeId() == null && EmployeeField.STATUS.normalize(values.get(EmployeeField.STATUS)) == null) values.put(EmployeeField.STATUS, "ACTIVE");
+            for (var e : values.entrySet()) apply(state, source, e.getKey(), e.getKey().normalize(e.getValue()), official, confirmed, removed, references);
+            if (state.changes().isEmpty()) continue;
+            states.add(state);
+            transformations.put(state.employeeId(), entry.transformations());
+        }
+        references.forEach(this::assertReferences);
+
+        confirm(origin, confirmed);
+        deselect(states);
+        if (!removed.isEmpty()) db.sql("""
+                delete from employee_claim c using unnest(:employees, :fields) as x (employee, field)
+                where c.employee_id = x.employee and c.field = x.field and c.source_id = :s""")
+                .param("employees", removed.employees()).param("fields", removed.fields()).param("s", source).update();
+        var reported = new Rows();
+        for (var state : states) for (var change : state.changes()) {
+            if (!change.kind().equals("REPORTED")) continue;
+            var c = state.claims().stream().filter(x -> x.field() == change.field() && x.sourceId().equals(source)).findFirst().orElseThrow();
+            reported.add(state.employeeId(), c.field(), c.value(), c.compareKey(), transformations.get(state.employeeId()).get(c.field()),
+                    String.valueOf(c.selected()), String.valueOf(c.decided()));
+        }
+        if (!reported.isEmpty()) db.sql("""
+                insert into employee_claim (tenant_id, employee_id, field, source_id, value, compare_key, method, import_id, transformation, selected, decided)
+                select ctx_tenant(), employee, field, :s, value, key, :m, cast(:import as uuid), transformation, selected::boolean, decided::boolean
+                from unnest(:employees, :fields, :values, :keys, :transformations, :selected, :decided)
+                    as x (employee, field, value, key, transformation, selected, decided)
+                on conflict (employee_id, field, source_id) do update
+                set value = excluded.value, compare_key = excluded.compare_key, method = excluded.method,
+                    import_id = excluded.import_id, transformation = excluded.transformation,
+                    selected = excluded.selected, decided = excluded.decided, received_at = now()""")
+                .param("s", source).param("m", origin.method()).param("import", text(origin.importId()))
+                .param("employees", reported.employees()).param("fields", reported.fields()).param("values", reported.texts(0))
+                .param("keys", reported.texts(1)).param("transformations", reported.texts(2))
+                .param("selected", reported.texts(3)).param("decided", reported.texts(4)).update();
+        select(states);
+        store(states, official);
+        log(source, origin.importId(), states);
+        return ids;
+    }
+
+    private void apply(State state, UUID source, EmployeeField field, String value, Map<EmployeeField, UUID> official,
+                       Rows confirmed, Rows removed, Map<EmployeeField, Set<String>> references) {
+        var claims = state.claims();
+        var previous = claims.stream().filter(c -> c.field() == field && c.sourceId().equals(source)).findFirst();
+        if (value == null) {
+            if (previous.isEmpty()) return;
+            claims.remove(previous.get());
+            removed.add(state.employeeId(), field);
+            state.changes().add(new Change(field, "REMOVED", null, source.equals(settle(claims, field, official))));
+            return;
+        }
+        String key = compareKey(field, value);
+        if (previous.isPresent() && previous.get().compareKey().equals(key)) {
+            confirmed.add(state.employeeId(), field); // Mesmo valor: só a data de recebimento muda.
+            return;
+        }
+        if (field.type == EmployeeField.Type.REFERENCE) references.computeIfAbsent(field, f -> new HashSet<>()).add(value);
+        previous.ifPresent(claims::remove);
+        var claim = new Claim(field, source, seal(state.employeeId(), field, value), key, previous.isPresent() && previous.get().selected(), false);
+        claims.addFirst(claim);
+        state.changes().add(new Change(field, "REPORTED", claim.value(), source.equals(settle(claims, field, official))));
+    }
+
+    private void confirm(Origin origin, Rows rows) {
+        if (rows.isEmpty()) return;
+        db.sql("""
+                update employee_claim c set received_at = now(), method = :m, import_id = coalesce(cast(:import as uuid), import_id)
+                from unnest(:employees, :fields) as x (employee, field)
+                where c.employee_id = x.employee and c.field = x.field and c.source_id = :s""")
+                .param("m", origin.method()).param("import", text(origin.importId())).param("s", origin.sourceId())
+                .param("employees", rows.employees()).param("fields", rows.fields()).update();
+    }
+
+    /** Falso quando a matrícula já está ligada a alguém nesta fonte. */
+    public boolean link(UUID employeeId, UUID sourceId, String externalId) {
+        return db.sql("""
+                insert into employee_external_id (tenant_id, source_id, external_id, employee_id)
+                values (ctx_tenant(), :source, :external, :id) on conflict do nothing""")
+                .param("source", sourceId).param("external", externalId).param("id", employeeId).update() == 1;
+    }
+
+    /** Marca que a fonte entregou dados agora. */
+    public void received(UUID sourceId) {
         db.sql("update data_source set last_received_at = now() where id = :id").param("id", sourceId).update();
-        consolidate(employeeId);
+    }
+
+    /** Liga várias matrículas de uma vez. A chave é a matrícula. */
+    public void linkAll(UUID sourceId, Map<String, UUID> employees) {
+        if (employees.isEmpty()) return;
+        db.sql("""
+                insert into employee_external_id (tenant_id, source_id, external_id, employee_id)
+                select ctx_tenant(), :source, external, employee from unnest(:externals, :employees) as x (external, employee)
+                on conflict do nothing""")
+                .param("source", sourceId).param("externals", employees.keySet().toArray(String[]::new))
+                .param("employees", employees.values().toArray(UUID[]::new)).update();
     }
 
     /** Decisão de uma pessoa sobre qual fonte vale em um campo divergente sem fonte oficial. */
     public void decide(UUID employeeId, EmployeeField field, UUID sourceId) {
-        lock(employeeId);
-        var claims = claims(employeeId).stream().filter(c -> c.field() == field).toList();
-        var chosen = claims.stream().filter(c -> c.sourceId().equals(sourceId)).findFirst().orElseThrow(ApiException::notFound);
-        var official = authority(field);
-        if (official.isPresent() && claims.stream().anyMatch(c -> c.sourceId().equals(official.get())))
+        lock(List.of(employeeId));
+        var official = authorities();
+        var claims = claims(List.of(employeeId)).get(employeeId);
+        var before = List.copyOf(claims);
+        var chosen = claims.stream().filter(c -> c.field() == field && c.sourceId().equals(sourceId)).findFirst()
+                .orElseThrow(ApiException::notFound);
+        if (claims.stream().anyMatch(c -> c.field() == field && c.sourceId().equals(official.get(field))))
             throw ApiException.conflict("Este campo tem fonte oficial definida; o valor dela prevalece.");
-        select(employeeId, field, sourceId, true);
-        log(employeeId, field, sourceId, "RESOLVED", chosen.value(), true);
-        consolidate(employeeId);
+        claims.replaceAll(c -> c.field() == field ? c.with(c == chosen, c == chosen) : c);
+        var states = List.of(new State(employeeId, before, claims, List.of(new Change(field, "RESOLVED", chosen.value(), true))));
+        deselect(states);
+        select(states);
+        store(states, official);
+        log(sourceId, null, states);
     }
 
     /** Reaplica as regras depois que a fonte oficial de um campo muda. Só visita quem tem mais de uma fonte no campo. */
     public void reapply(EmployeeField field) {
+        var official = authorities();
         var affected = db.sql("""
                 select employee_id from employee_claim where tenant_id = ctx_tenant() and field = :f
                 group by employee_id having count(*) > 1 order by employee_id""").param("f", field.name()).query(UUID.class).list();
-        for (UUID id : affected) {
-            lock(id);
-            var before = selected(id, field);
-            UUID winner = resolve(id, field);
-            if (before.isPresent() && !before.get().sourceId().equals(winner))
-                log(id, field, winner, "RESOLVED", selected(id, field).orElseThrow().value(), true);
-            consolidate(id);
+        for (int i = 0; i < affected.size(); i += BATCH) {
+            var ids = affected.subList(i, Math.min(i + BATCH, affected.size()));
+            lock(ids);
+            var states = new ArrayList<State>();
+            var switched = new HashMap<UUID, List<State>>();
+            claims(ids).forEach((id, claims) -> {
+                var previous = List.copyOf(claims);
+                var before = current(claims, field).orElseThrow();
+                boolean officialReported = claims.stream().anyMatch(c -> c.field() == field && c.sourceId().equals(official.get(field)));
+                if (officialReported) settle(claims, field, official); // sem ela, a escolha anterior continua valendo
+                var after = current(claims, field).orElseThrow();
+                var state = new State(id, previous, claims, List.of(new Change(field, "RESOLVED", after.value(), true)));
+                states.add(state);
+                if (!before.sourceId().equals(after.sourceId())) switched.computeIfAbsent(after.sourceId(), k -> new ArrayList<>()).add(state);
+            });
+            deselect(states);
+            select(states);
+            store(states, official);
+            switched.forEach((source, list) -> log(source, null, list));
         }
     }
 
-    String open(UUID employeeId, EmployeeField field, String stored) {
+    public String open(UUID employeeId, EmployeeField field, String stored) {
         return field.sensitive ? vault.decrypt(stored, context(employeeId, field)) : stored;
+    }
+
+    /** Chave que permite comparar valores já normalizados sem revelar os sensíveis. */
+    public String compareKey(EmployeeField field, String value) {
+        return field.sensitive ? HexFormat.of().formatHex(index(field, value)) : value;
+    }
+
+    public Map<EmployeeField, UUID> authorities() {
+        var result = new EnumMap<EmployeeField, UUID>(EmployeeField.class);
+        db.sql("select field, source_id from source_authority").query(rs -> {
+            result.put(EmployeeField.valueOf(rs.getString("field")), rs.getObject("source_id", UUID.class));
+        });
+        return result;
     }
 
     private String seal(UUID employeeId, EmployeeField field, String value) {
@@ -131,100 +284,153 @@ public class EmployeeHub {
         return Actor.require().tenantId() + "|" + employeeId + "|" + field;
     }
 
-    private String compareKey(EmployeeField field, String value) {
-        return field.sensitive ? HexFormat.of().formatHex(index(field, value)) : value;
-    }
-
     private byte[] index(EmployeeField field, String value) { return vault.index(value, Actor.require().tenantId() + "|" + field); }
 
-    /** Devolve a fonte que passa a valer para o campo, ou nulo se nenhuma o informa. */
-    private UUID resolve(UUID employeeId, EmployeeField field) {
-        var claims = claims(employeeId).stream().filter(c -> c.field() == field).toList();
-        if (claims.isEmpty()) return null;
-        var official = authority(field).flatMap(s -> claims.stream().filter(c -> c.sourceId().equals(s)).findFirst());
-        // claims() vem da mais recente para a mais antiga; vale para quando a fonte em uso deixou de informar o campo.
-        var winner = official.or(() -> claims.stream().filter(Claim::selected).findFirst()).orElse(claims.getFirst());
-        select(employeeId, field, winner.sourceId(), winner.decided());
+    /**
+     * Escolhe a declaração que vale para o campo e desfaz decisões anteriores, já que os dados mudaram. A lista vem da
+     * mais recente para a mais antiga: isso só conta quando a fonte em uso deixou de informar o campo.
+     *
+     * @return a fonte que passa a valer, ou nulo se nenhuma informa o campo
+     */
+    private static UUID settle(List<Claim> claims, EmployeeField field, Map<EmployeeField, UUID> official) {
+        var candidates = claims.stream().filter(c -> c.field() == field).toList();
+        if (candidates.isEmpty()) return null;
+        var winner = candidates.stream().filter(c -> c.sourceId().equals(official.get(field))).findFirst()
+                .or(() -> candidates.stream().filter(Claim::selected).findFirst()).orElse(candidates.getFirst());
+        claims.replaceAll(c -> c.field() == field ? c.with(c == winner, false) : c);
         return winner.sourceId();
     }
 
-    private void select(UUID employeeId, EmployeeField field, UUID sourceId, boolean decided) {
-        db.sql("update employee_claim set selected = false, decided = false where employee_id = :e and field = :f and source_id <> :s")
-                .param("e", employeeId).param("f", field.name()).param("s", sourceId).update();
-        db.sql("update employee_claim set selected = true, decided = :d where employee_id = :e and field = :f and source_id = :s")
-                .param("d", decided).param("e", employeeId).param("f", field.name()).param("s", sourceId).update();
+    private static Optional<Claim> current(List<Claim> claims, EmployeeField field) {
+        return claims.stream().filter(c -> c.field() == field && c.selected()).findFirst();
     }
 
-    /** Atualiza a visão consolidada (employee) a partir das declarações selecionadas. */
-    private void consolidate(UUID employeeId) {
-        var claims = claims(employeeId);
-        var current = new EnumMap<EmployeeField, String>(EmployeeField.class);
-        claims.stream().filter(Claim::selected).forEach(c -> current.put(c.field(), c.value()));
-        if (!current.containsKey(EmployeeField.FULL_NAME)) throw ApiException.invalid("O nome completo não pode ficar vazio.");
+    /** Antes de qualquer outra gravação, para nunca haver duas declarações valendo no mesmo campo. */
+    private void deselect(List<State> states) {
+        var rows = new Rows();
+        for (var state : states) for (var c : state.before())
+            if (c.selected() && after(state, c).filter(Claim::selected).isEmpty()) rows.add(state.employeeId(), c.field(), c.sourceId().toString());
+        if (!rows.isEmpty()) db.sql("""
+                update employee_claim c set selected = false, decided = false from unnest(:employees, :fields, :sources) as x (employee, field, source)
+                where c.employee_id = x.employee and c.field = x.field and c.source_id = x.source::uuid""")
+                .param("employees", rows.employees()).param("fields", rows.fields()).param("sources", rows.texts(0)).update();
+    }
 
-        var official = authorities();
+    private void select(List<State> states) {
+        var rows = new Rows();
+        for (var state : states) for (var c : state.before()) after(state, c).ifPresent(now -> {
+            if (now.selected() && (!c.selected() || now.decided() != c.decided()))
+                rows.add(state.employeeId(), c.field(), c.sourceId().toString(), String.valueOf(now.decided()));
+        });
+        if (!rows.isEmpty()) db.sql("""
+                update employee_claim c set selected = true, decided = x.decided::boolean
+                from unnest(:employees, :fields, :sources, :decided) as x (employee, field, source, decided)
+                where c.employee_id = x.employee and c.field = x.field and c.source_id = x.source::uuid""")
+                .param("employees", rows.employees()).param("fields", rows.fields()).param("sources", rows.texts(0)).param("decided", rows.texts(1)).update();
+    }
+
+    private static Optional<Claim> after(State state, Claim c) {
+        return state.claims().stream().filter(x -> x.field() == c.field() && x.sourceId().equals(c.sourceId())).findFirst();
+    }
+
+    /** Atualiza a visão consolidada (employee). */
+    private void store(List<State> states, Map<EmployeeField, UUID> official) {
+        if (states.isEmpty()) return;
+        var people = new ArrayList<String[]>();
+        for (var state : states) {
+            var current = new EnumMap<EmployeeField, Claim>(EmployeeField.class);
+            state.claims().stream().filter(Claim::selected).forEach(c -> current.put(c.field(), c));
+            if (!current.containsKey(EmployeeField.FULL_NAME)) throw ApiException.invalid("O nome completo não pode ficar vazio.");
+            var cpf = current.get(EmployeeField.CPF);
+            people.add(new String[]{state.employeeId().toString(), current.get(EmployeeField.FULL_NAME).value(), value(current, EmployeeField.STATUS),
+                    value(current, EmployeeField.HIRED_ON), value(current, EmployeeField.TERMINATED_ON), value(current, EmployeeField.UNIT),
+                    value(current, EmployeeField.DEPARTMENT), value(current, EmployeeField.POSITION), value(current, EmployeeField.COST_CENTER),
+                    cpf == null ? null : cpf.compareKey(), String.join(",", conflicts(state.claims(), official))});
+        }
+        var update = db.sql("""
+                update employee e set full_name = x.name, status = coalesce(x.status, 'ACTIVE'), hired_on = x.hired::date, terminated_on = x.terminated::date,
+                    unit_id = x.unit::uuid, department_id = x.department::uuid, job_position_id = x.position::uuid, cost_center_id = x.cost_center::uuid,
+                    cpf_index = decode(x.cpf, 'hex'), open_conflicts = string_to_array(x.conflicts, ','), updated_at = now()
+                from unnest(:c0, :c1, :c2, :c3, :c4, :c5, :c6, :c7, :c8, :c9, :c10)
+                    as x (id, name, status, hired, terminated, unit, department, position, cost_center, cpf, conflicts)
+                where e.id = x.id::uuid""");
+        for (int i = 0; i <= 10; i++) {
+            int column = i;
+            update = update.param("c" + i, people.stream().map(r -> r[column]).toArray(String[]::new));
+        }
+        try {
+            update.update();
+        } catch (DuplicateKeyException e) {
+            throw ApiException.conflict("Já existe outro colaborador com este CPF.");
+        }
+    }
+
+    private static List<String> conflicts(List<Claim> claims, Map<EmployeeField, UUID> official) {
         var conflicts = new ArrayList<String>();
         claims.stream().collect(Collectors.groupingBy(Claim::field)).forEach((field, list) -> {
             boolean differs = list.stream().map(Claim::compareKey).distinct().count() > 1;
             boolean settled = list.stream().anyMatch(c -> c.selected() && (c.decided() || c.sourceId().equals(official.get(field))));
             if (differs && !settled) conflicts.add(field.name());
         });
-
-        String cpf = current.get(EmployeeField.CPF);
-        try {
-            db.sql("""
-                    update employee set full_name = :name, status = coalesce(:status, 'ACTIVE'),
-                        hired_on = cast(:hired as date), terminated_on = cast(:terminated as date),
-                        unit_id = cast(:unit as uuid), department_id = cast(:department as uuid),
-                        job_position_id = cast(:position as uuid), cost_center_id = cast(:costCenter as uuid),
-                        cpf_index = cast(:cpf as bytea), open_conflicts = :conflicts, updated_at = now()
-                    where id = :id""")
-                    .param("name", current.get(EmployeeField.FULL_NAME)).param("status", current.get(EmployeeField.STATUS))
-                    .param("hired", current.get(EmployeeField.HIRED_ON)).param("terminated", current.get(EmployeeField.TERMINATED_ON))
-                    .param("unit", current.get(EmployeeField.UNIT)).param("department", current.get(EmployeeField.DEPARTMENT))
-                    .param("position", current.get(EmployeeField.POSITION)).param("costCenter", current.get(EmployeeField.COST_CENTER))
-                    .param("cpf", cpf == null ? null : index(EmployeeField.CPF, open(employeeId, EmployeeField.CPF, cpf)), java.sql.Types.BINARY)
-                    .param("conflicts", conflicts.stream().sorted().toArray(String[]::new)).param("id", employeeId).update();
-        } catch (DuplicateKeyException e) {
-            throw ApiException.conflict("Já existe outro colaborador com este CPF.");
-        }
+        return conflicts.stream().sorted().toList();
     }
 
-    private void lock(UUID employeeId) {
-        db.sql("select id from employee where id = :id for update").param("id", employeeId).query(UUID.class).optional()
-                .orElseThrow(ApiException::notFound);
+    private static String value(Map<EmployeeField, Claim> current, EmployeeField field) {
+        return current.containsKey(field) ? current.get(field).value() : null;
     }
 
-    private List<Claim> claims(UUID employeeId) {
-        return db.sql("""
-                select field, source_id, value, compare_key, selected, decided from employee_claim
-                where employee_id = :e order by received_at desc, source_id""").param("e", employeeId).query(Claim.class).list();
+    private void lock(List<UUID> employees) {
+        if (employees.isEmpty()) return;
+        if (db.sql("select id from employee where id = any(:ids) order by id for update").param("ids", employees.toArray(UUID[]::new))
+                .query(UUID.class).list().size() != employees.size()) throw ApiException.notFound();
     }
 
-    private Optional<Claim> selected(UUID employeeId, EmployeeField field) {
-        return claims(employeeId).stream().filter(c -> c.field() == field && c.selected()).findFirst();
-    }
-
-    Map<EmployeeField, UUID> authorities() {
-        var result = new EnumMap<EmployeeField, UUID>(EmployeeField.class);
-        db.sql("select field, source_id from source_authority").query(rs -> {
-            result.put(EmployeeField.valueOf(rs.getString("field")), rs.getObject("source_id", UUID.class));
+    private Map<UUID, List<Claim>> claims(List<UUID> employees) {
+        var result = new LinkedHashMap<UUID, List<Claim>>();
+        employees.forEach(id -> result.put(id, new ArrayList<>()));
+        db.sql("""
+                select employee_id, field, source_id, value, compare_key, selected, decided from employee_claim
+                where employee_id = any(:ids) order by received_at desc, source_id""").param("ids", employees.toArray(UUID[]::new)).query(rs -> {
+            result.get(rs.getObject("employee_id", UUID.class)).add(new Claim(EmployeeField.valueOf(rs.getString("field")),
+                    rs.getObject("source_id", UUID.class), rs.getString("value"), rs.getString("compare_key"), rs.getBoolean("selected"), rs.getBoolean("decided")));
         });
         return result;
     }
 
-    private Optional<UUID> authority(EmployeeField field) { return Optional.ofNullable(authorities().get(field)); }
-
-    private void assertReference(EmployeeField field, String id) {
-        if (!db.sql("select exists (select 1 from " + field.referenceTable() + " where id = cast(:id as uuid))")
-                .param("id", id).query(Boolean.class).single()) throw ApiException.invalid(field.label + ": não foi encontrado.");
+    private void assertReferences(EmployeeField field, Set<String> ids) {
+        if (db.sql("select count(*) from " + field.referenceTable() + " where id = any(cast(:ids as uuid[]))")
+                .param("ids", ids.toArray(String[]::new)).query(Integer.class).single() != ids.size()) throw ApiException.invalid(field.label + ": não foi encontrado.");
     }
 
-    private void log(UUID employeeId, EmployeeField field, UUID sourceId, String kind, String value, boolean applied) {
+    private void log(UUID sourceId, UUID importId, List<State> states) {
+        var rows = new Rows();
+        for (var state : states) for (var c : state.changes()) rows.add(state.employeeId(), c.field(), c.kind(), c.value(), String.valueOf(c.applied()));
+        if (rows.isEmpty()) return;
         db.sql("""
-                insert into employee_change (tenant_id, employee_id, field, source_id, kind, value, applied, actor_id)
-                values (ctx_tenant(), :e, :f, :s, :kind, :value, :applied, ctx_user())""")
-                .param("e", employeeId).param("f", field.name()).param("s", sourceId).param("kind", kind)
-                .param("value", value).param("applied", applied).update();
+                insert into employee_change (tenant_id, employee_id, field, source_id, kind, value, applied, actor_id, import_id)
+                select ctx_tenant(), employee, field, :s, kind, value, applied::boolean, ctx_user(), cast(:import as uuid)
+                from unnest(:employees, :fields, :kinds, :values, :applied) as x (employee, field, kind, value, applied)""")
+                .param("s", sourceId).param("import", text(importId)).param("employees", rows.employees()).param("fields", rows.fields())
+                .param("kinds", rows.texts(0)).param("values", rows.texts(1)).param("applied", rows.texts(2)).update();
+    }
+
+    private static String text(UUID id) { return id == null ? null : id.toString(); }
+
+    /** Linhas (pessoa, campo, textos...) enviadas ao banco como vetores paralelos em um único comando. */
+    private static final class Rows {
+        private final List<UUID> employees = new ArrayList<>();
+        private final List<String> fields = new ArrayList<>();
+        private final List<String[]> texts = new ArrayList<>();
+
+        void add(UUID employee, EmployeeField field, String... values) {
+            employees.add(employee);
+            fields.add(field.name());
+            texts.add(values);
+        }
+
+        boolean isEmpty() { return employees.isEmpty(); }
+        UUID[] employees() { return employees.toArray(UUID[]::new); }
+        String[] fields() { return fields.toArray(String[]::new); }
+        String[] texts(int column) { return texts.stream().map(t -> t[column]).toArray(String[]::new); }
     }
 }

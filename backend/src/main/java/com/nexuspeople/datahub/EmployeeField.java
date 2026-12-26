@@ -39,10 +39,10 @@ public enum EmployeeField {
         this.column = column;
     }
 
-    String referenceTable() { return type == Type.REFERENCE ? column.substring(0, column.length() - 3) : null; }
+    public String referenceTable() { return type == Type.REFERENCE ? column.substring(0, column.length() - 3) : null; }
 
     /** Nulo quando a fonte não informa o campo. */
-    String normalize(String raw) {
+    public String normalize(String raw) {
         if (raw == null || raw.isBlank()) return null;
         String value = raw.strip().replaceAll("\\s+", " ");
         return switch (type) {

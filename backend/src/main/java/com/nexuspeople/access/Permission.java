@@ -7,6 +7,7 @@ public enum Permission {
     PEOPLE_SENSITIVE("Pessoas", "Ver e informar dados sensíveis (CPF, salário)"),
     SOURCES_VIEW("Integrações", "Consultar fontes de dados"),
     SOURCES_MANAGE("Integrações", "Gerenciar fontes e definir a fonte oficial de cada campo"),
+    IMPORTS_RUN("Integrações", "Importar planilhas de colaboradores"),
     ORG_MANAGE("Administração", "Gerenciar unidades, departamentos, cargos e centros de custo"),
     USERS_VIEW("Administração", "Consultar usuários e perfis"),
     USERS_MANAGE("Administração", "Convidar usuários e alterar acessos"),
