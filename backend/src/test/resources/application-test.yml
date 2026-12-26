@@ -9,6 +9,7 @@ spring:
 nexus:
   internal-hosts: localhost
   data-key: AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=
+  assistant: { api-key: chave-de-teste, base-url: 'http://localhost:18089' }
   bootstrap:
     email: raiz@nexus.test
     password: senha-da-raiz-123

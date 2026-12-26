@@ -13,6 +13,14 @@ interface Result { headers: string[]; rows: (string | number | null)[][]; total:
 const START: Definition = { columns: ['FULL_NAME', 'DEPARTMENT', 'POSITION', 'HIRED_ON', 'STATUS'], groupBy: [], filter: { status: 'ACTIVE' } }
 const cell = (v: string | number | null) => (v === null ? '—' : typeof v === 'number' ? v.toLocaleString('pt-BR') : /^\d{4}-\d\d-\d\d$/.test(v) ? formatDate(v) : v)
 
+/** Relatório que chega pronto pelo endereço. */
+function shared(text: string | null): Definition | null {
+  try {
+    const d = JSON.parse(text ?? 'null') as Definition | null
+    return d && Array.isArray(d.columns) && Array.isArray(d.groupBy) && typeof d.filter === 'object' ? d : null
+  } catch { return null }
+}
+
 export function Reports() {
   const can = useCan()
   const structure = useStructure()
@@ -23,7 +31,7 @@ export function Reports() {
   const [draft, setDraft] = useState<Definition | null>(null)
   const [saving, setSaving] = useState<'new' | 'edit' | null>(null)
   const current = views.data?.find((v) => v.id === params.get('relatorio'))
-  const d = draft ?? current?.definition ?? START
+  const d = draft ?? current?.definition ?? shared(params.get('definicao')) ?? START
   const grouped = d.groupBy.length > 0
   const result = useQuery({ queryKey: ['report', d], queryFn: () => api<Result>('POST', '/reports/run', d), placeholderData: keepPreviousData, enabled: grouped || d.columns.length > 0 })
   const file = useSave((format: string) => download('/reports/export?format=' + format, d))

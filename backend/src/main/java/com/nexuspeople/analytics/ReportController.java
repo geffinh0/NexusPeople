@@ -36,7 +36,7 @@ import java.util.stream.IntStream;
 public class ReportController {
     private static final int PREVIEW = 100, MAX = 50_000;
 
-    enum Column {
+    public enum Column {
         FULL_NAME("Nome completo", "e.full_name", false), EXTERNAL_IDS("Matrículas",
                 "(select string_agg(s.name || ': ' || x.external_id, ', ' order by s.name) from employee_external_id x join data_source s on s.id = x.source_id where x.employee_id = e.id)", false),
         STATUS("Situação", "case e.status when 'ACTIVE' then 'Ativo' when 'ON_LEAVE' then 'Afastado' else 'Desligado' end", true),
@@ -55,7 +55,7 @@ public class ReportController {
     }
 
     /** @param groupBy com valores, o relatório vira uma contagem por combinação e as colunas são ignoradas */
-    record Definition(@Size(max = 20) List<Column> columns, @Size(max = 3) List<Column> groupBy, PeopleFilter filter) {}
+    public record Definition(@Size(max = 20) List<Column> columns, @Size(max = 3) List<Column> groupBy, PeopleFilter filter) {}
     record Option(Column id, String label, boolean groupable) {}
     record Result(List<String> headers, List<List<Object>> rows, long total) {}
     enum Format { CSV, XLSX }

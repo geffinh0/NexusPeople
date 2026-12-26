@@ -30,6 +30,12 @@ nexus:
   cookie-secure: ${NEXUS_COOKIE_SECURE:true}
   # Sistemas da rede interna que os conectores podem acessar, separados por vírgula. Vazio: só a internet pública.
   internal-hosts: ${NEXUS_INTERNAL_HOSTS:}
+  # Assistente: sem chave, fica indisponível. Com chave, cada empresa ainda decide se liga.
+  assistant:
+    api-key: ${NEXUS_ANTHROPIC_API_KEY:}
+    model: ${NEXUS_ASSISTANT_MODEL:claude-opus-5-6}
+    base-url: https://api.anthropic.com
+    daily-limit: ${NEXUS_ASSISTANT_DAILY_LIMIT:300}
   bootstrap:
     email: ${NEXUS_BOOTSTRAP_EMAIL:}
     password: ${NEXUS_BOOTSTRAP_PASSWORD:}

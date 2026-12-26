@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router'
-import { api, useApi, useCan, useSave, useStructure } from '../api'
+import { api, useApi, useCan, useSave, useSession, useStructure } from '../api'
 import { ago, formatDateTime, plural, STATUS } from '../format'
 import { Button, CheckList, Empty, ErrorNote, Input, Loaded, PageHead, Select, Status } from '../ui'
 
@@ -61,7 +61,7 @@ export function AutomationPage() {
   const { id } = useParams()
   const list = useApi<Automation[]>('/automations')
   const users = useApi<{ id: string; name: string }[]>('/tasks/people')
-  const session = useApi<{ user: { name: string } }>('/session')
+  const session = useSession()
   const idea = new URLSearchParams(location.search).get('ideia')
   return (
     <>
@@ -69,7 +69,7 @@ export function AutomationPage() {
       <Loaded query={list}>{(all) => <Loaded query={users}>{(people) => {
         const found = all.find((a) => a.id === id)
         if (!found && id !== 'nova') return <Empty title="Esta automação não existe mais" />
-        const me = people.find((u) => u.name === session.data?.user.name)?.id ?? null
+        const me = people.find((u) => u.id === session.data?.user?.id)?.id ?? null
         const base = idea ? IDEAS[Number(idea)]?.[1] : undefined
         const start: Rule = found ?? (base ? { ...base, active: true, actions: base.actions.map((a) => ({ ...a, assigneeId: me })) } : { name: '', active: true, trigger: 'EMPLOYEE_CREATED', config: CONFIG, actions: [newAction('CREATE_TASK', me)] })
         return <Editor key={found?.id ?? 'nova'} id={found?.id} start={start} people={people} me={me} responsible={found?.responsible} />

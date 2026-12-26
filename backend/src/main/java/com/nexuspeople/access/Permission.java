@@ -13,6 +13,7 @@ public enum Permission {
     TASKS_USE("Operação", "Criar tarefas e tratar aquelas de que participa"),
     TASKS_MANAGE("Operação", "Ver e gerenciar todas as tarefas, processos e modelos"),
     AUTOMATIONS_MANAGE("Operação", "Criar automações para a empresa"),
+    ASSISTANT_USE("Operação", "Fazer perguntas ao assistente"),
     ORG_MANAGE("Administração", "Gerenciar unidades, departamentos, cargos e centros de custo"),
     USERS_VIEW("Administração", "Consultar usuários e perfis"),
     USERS_MANAGE("Administração", "Convidar usuários e alterar acessos"),

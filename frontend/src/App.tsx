@@ -4,6 +4,7 @@ import { Link, Navigate, NavLink, Outlet, Route, Routes, useLocation, useNavigat
 import { api, useCan, useSession, type Permission, type Session } from './api'
 import { AcceptInvitation, Account, Login } from './pages/Access'
 import { AuditLog, Company, Roles, Structure, Users } from './pages/Admin'
+import { Assistant, useAssistant } from './pages/Assistant'
 import { AutomationPage, Automations } from './pages/Automations'
 import { ConnectorPage } from './pages/Connector'
 import { ImportPage, Imports } from './pages/Imports'
@@ -44,6 +45,7 @@ export function App() {
             <Route path="tarefas/:id" element={<Need permission="TASKS_USE"><TaskPage /></Need>} />
             <Route path="processos/:id" element={<Need permission="TASKS_USE"><ProcessPage /></Need>} />
             <Route path="automacoes/:id" element={<Need permission="AUTOMATIONS_MANAGE"><AutomationPage /></Need>} />
+            <Route path="assistente" element={<Need permission="ASSISTANT_USE"><Assistant /></Need>} />
             <Route path="avisos" element={<NotificationsPage />} />
             <Route path="relatorios" element={<Need permission="PEOPLE_VIEW"><Reports /></Need>} />
             <Route path="integracoes" element={<Need permission="SOURCES_VIEW"><Tabs base="/integracoes" items={[['', 'Fontes de dados'], ['importacoes', 'Importações'], ['oficiais', 'Fonte oficial por campo']]} /></Need>}>
@@ -119,12 +121,14 @@ function Shell({ session }: { session: Session }) {
   useEffect(() => setOpen(false), [location])
 
   const unread = useInbox(!!session.tenantId).data?.unread ?? 0
+  const assistant = useAssistant(can('ASSISTANT_USE')).data
   const admin = ADMIN.find(([, , p]) => p && can(p))
   const links = [
     can('PEOPLE_VIEW') && ['/', 'Visão geral'],
     can('TASKS_USE') && ['/tarefas', 'Tarefas e processos'],
     can('PEOPLE_VIEW') && ['/pessoas', 'Pessoas'],
     can('PEOPLE_VIEW') && ['/relatorios', 'Relatórios'],
+    assistant?.available && assistant.enabled && ['/assistente', 'Assistente'],
     can('SOURCES_VIEW') && ['/integracoes', 'Integrações'],
     admin && ['/administracao/' + admin[0], 'Administração'],
     session.tenantId && ['/avisos', 'Avisos'],

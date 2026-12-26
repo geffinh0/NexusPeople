@@ -10,6 +10,7 @@ Camada que conecta os sistemas de RH que a empresa já usa. Visão, módulos e f
 - Fase 4, Central operacional: tarefas com prazo, subtarefas, participantes, comentários e repetição; processos a partir de modelos, com aprovações; calendário e avisos dentro da plataforma. Anexar documentos fica para a gestão documental.
 - Fase 5, Conexões por API: endereço, credencial cifrada, páginas, teste, agendamento, novas tentativas, histórico e aviso de falha. Serve a qualquer API que devolva JSON; o que chega passa pela mesma conferência das planilhas. Sistemas da rede interna precisam estar em `NEXUS_INTERNAL_HOSTS`.
 - Fase 6, Automações: quando algo acontece (cadastro, mudança, data do colaborador, tarefa atrasada, processo encerrado, importação, falha de API), se atender às condições, cria tarefa, inicia processo ou avisa. Com histórico, sem repetição e com trava para cargas grandes.
+- Fase 6, Assistente: perguntas em português sobre quadro, turnover, tarefas, processos e integrações, respondidas com consultas feitas no acesso de quem pergunta. Propõe tarefas, que só existem se a pessoa confirmar. Vem desligado.
 
 A [Fase 0](docs/fase-0-levantamento.md) precisa ser preenchida com quem opera o RH.
 
@@ -53,3 +54,13 @@ cd frontend && npm install && npm run dev   # http://localhost:5173
 - Não há envio de e-mail: quem convida copia o link e o repassa. Pelo mesmo motivo não há "esqueci minha senha".
 - Backup, retenção de dados e atendimento a titulares (LGPD) ainda não estão implementados.
 - A chave de cifra não tem rotação automática; o formato gravado já é versionado para permitir isso.
+
+## Assistente
+
+Opcional. Só aparece com `NEXUS_ANTHROPIC_API_KEY` preenchida no `.env` **e** ligado por quem administra a empresa, em Administração → Empresa.
+
+- **O que sai do servidor**: o texto das perguntas, totais, nomes de departamentos, unidades, cargos e fontes, títulos de tarefas e processos e o nome do responsável de cada tarefa. Nomes, CPF e salários de colaboradores não são enviados, a menos que alguém os escreva em um desses textos.
+- **Retenção**: o modelo padrão exige que a Anthropic guarde o conteúdo por 30 dias. Confira isso com quem cuida da LGPD na empresa antes de ligar.
+- **Aqui**: a conversa fica cifrada por um dia e depois é apagada. A auditoria registra quem perguntou e quais consultas foram feitas, nunca o texto.
+- **Custo**: cobrado por uso na conta da chave. `NEXUS_ASSISTANT_DAILY_LIMIT` limita as perguntas por empresa em 24 horas; `NEXUS_ASSISTANT_MODEL` troca o modelo.
+- Se o modelo recusar uma pergunta por engano, a própria Anthropic tenta outro modelo dela.

@@ -1,3 +1,4 @@
+import { useAssistant } from './Assistant'
 import { useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { api, useApi, useCan, useSave, useStructure, type Permission, type StructureItem, type StructureKind } from '../api'
@@ -184,7 +185,22 @@ function StructureForm({ kind, item, onClose }: { kind: StructureKind; item: Str
 }
 
 export function Company() {
-  return <><PageHead title="Empresa" /><Loaded query={useApi<{ id: string; name: string; taxId: string | null }>('/company')}>{(c) => <CompanyForm key={c.id} company={c} />}</Loaded></>
+  return <><PageHead title="Empresa" /><Loaded query={useApi<{ id: string; name: string; taxId: string | null }>('/company')}>{(c) => <><CompanyForm key={c.id} company={c} /><AssistantSetting /></>}</Loaded></>
+}
+
+function AssistantSetting() {
+  const query = useAssistant()
+  const save = useSave((enabled: boolean) => api('PUT', '/assistant', { enabled }), 'Preferência salva.')
+  if (!query.data?.available) return null
+  return (
+    <section className="panel narrow setting">
+      <h2>Assistente</h2>
+      <p>Responde perguntas sobre os números da empresa, sempre dentro do que cada pessoa já pode ver.</p>
+      <p>Para responder, a plataforma envia à Anthropic, empresa dos Estados Unidos, o texto das perguntas, totais, nomes de departamentos, unidades, cargos e fontes, títulos de tarefas e processos e o nome de quem cuida de cada tarefa. A Anthropic guarda esse conteúdo por 30 dias, conforme os termos dela. Nomes, CPF e salários de colaboradores não são enviados, a menos que alguém os escreva em uma pergunta, tarefa ou processo.</p>
+      <label className="toggle"><input type="checkbox" checked={query.data.enabled} disabled={save.isPending} onChange={(e) => save.mutate(e.target.checked)} />Assistente ligado nesta empresa</label>
+      <ErrorNote error={save.error} />
+    </section>
+  )
 }
 
 function CompanyForm({ company }: { company: { name: string; taxId: string | null } }) {
@@ -206,6 +222,7 @@ const ACTIONS: Record<string, string> = {
   COMPANY_CREATED: 'Criou a empresa', COMPANY_CHANGED: 'Alterou dados da empresa', COMPANY_ACTIVATED: 'Reativou empresa', COMPANY_SUSPENDED: 'Suspendeu empresa',
   STRUCTURE_CREATED: 'Adicionou à estrutura', STRUCTURE_CHANGED: 'Alterou a estrutura',
   SOURCE_CREATED: 'Registrou fonte', SOURCE_CHANGED: 'Alterou fonte', AUTHORITY_CHANGED: 'Definiu fonte oficial',
+  ASSISTANT_ENABLED: 'Ligou o assistente', ASSISTANT_DISABLED: 'Desligou o assistente', ASSISTANT_ASKED: 'Perguntou ao assistente',
   AUTOMATION_SAVED: 'Salvou automação', AUTOMATION_DELETED: 'Excluiu automação',
   CONNECTOR_SAVED: 'Salvou conexão por API', CONNECTOR_REMOVED: 'Removeu conexão por API',
   TASK_CREATED: 'Criou tarefa', TASK_UPDATED: 'Alterou tarefa', TASK_STATUS: 'Mudou situação de tarefa', APPROVAL_GRANTED: 'Aprovou', APPROVAL_REJECTED: 'Recusou',
@@ -219,7 +236,7 @@ const MEMBER_STATUS = { ACTIVE: 'Ativo', INVITED: 'Convite enviado', DISABLED: '
 const CODES: Record<string, string> = { ...METHOD, ...MEMBER_STATUS, ...Object.fromEntries(FIELDS.map((f) => [f.field, f.label])) }
 const DETAILS: Record<string, string> = {
   name: 'nome', email: 'e-mail', role: 'perfil', status: 'situação', previousStatus: 'situação anterior', departments: 'departamentos', units: 'unidades', permissions: 'permissões',
-  before: 'antes', after: 'depois', active: 'em uso', method: 'forma', field: 'campo', fields: 'campos', source: 'fonte', externalId: 'matrícula', shared: 'compartilhado', title: 'título', host: 'servidor', schedule: 'agendamento', columns: 'colunas', rows: 'linhas', format: 'formato', file: 'arquivo', CREATE: 'novos', UPDATE: 'atualizados', UNCHANGED: 'sem mudança', PENDING: 'pendentes', SKIPPED: 'ignorados', FAILED: 'com erro',
+  before: 'antes', after: 'depois', active: 'em uso', method: 'forma', field: 'campo', fields: 'campos', source: 'fonte', externalId: 'matrícula', shared: 'compartilhado', title: 'título', host: 'servidor', schedule: 'agendamento', columns: 'colunas', consulted: 'consultou', rows: 'linhas', format: 'formato', file: 'arquivo', CREATE: 'novos', UPDATE: 'atualizados', UNCHANGED: 'sem mudança', PENDING: 'pendentes', SKIPPED: 'ignorados', FAILED: 'com erro',
 }
 interface Entry { id: number; at: string; actorName: string | null; action: string; entityType: string | null; entityId: string | null; detail: Record<string, unknown>; ip: string | null }
 

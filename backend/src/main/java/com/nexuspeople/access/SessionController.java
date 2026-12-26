@@ -24,7 +24,7 @@ class SessionController {
     record CompanyChoice(@NotNull UUID tenantId) {}
     record Token(@NotBlank String token) {}
     record Acceptance(@NotBlank String token, @NotBlank(message = "Informe a senha.") String password) {}
-    record User(String email, String name, boolean platformAdmin) {}
+    record User(UUID id, String email, String name, boolean platformAdmin) {}
     record View(User user, UUID tenantId, String roleName, Set<Permission> permissions, boolean scoped,
                 List<SessionService.Membership> companies) {}
 
@@ -41,7 +41,7 @@ class SessionController {
     @GetMapping("/api/session")
     @PreAuthorize("permitAll()")
     View current() {
-        return Actor.current().map(a -> new View(new User(a.email(), a.name(), a.platformAdmin()), a.tenantId(), a.roleName(),
+        return Actor.current().map(a -> new View(new User(a.userId(), a.email(), a.name(), a.platformAdmin()), a.tenantId(), a.roleName(),
                         a.permissions(), !a.departmentIds().isEmpty() || !a.unitIds().isEmpty(), sessions.memberships(a.userId())))
                 .orElse(new View(null, null, null, Set.of(), false, List.of()));
     }

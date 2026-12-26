@@ -3,7 +3,7 @@
 Escopo e fases: `docs/documento-mestre.md`. Desenvolver uma fase por vez. Comandos: `README.md`. Interface e mensagens em pt-BR.
 
 ## Backend (monólito modular, Spring Boot, `JdbcClient`, sem JPA)
-- Módulos: `access` (sessão, usuários, perfis), `company` (empresas, estrutura, auditoria), `datahub` (fontes, pessoas), `imports` (planilhas), `analytics` (indicadores, relatórios, painéis salvos), `operations` (tarefas, processos, avisos), `connectors` (APIs externas), `automation` (gatilhos e ações), `shared`.
+- Módulos: `access` (sessão, usuários, perfis), `company` (empresas, estrutura, auditoria), `datahub` (fontes, pessoas), `imports` (planilhas), `analytics` (indicadores, relatórios, painéis salvos), `operations` (tarefas, processos, avisos), `connectors` (APIs externas), `automation` (gatilhos e ações), `assistant` (perguntas ao modelo), `shared`.
 - **Isolamento**: a aplicação usa o papel `nexus_app`, sujeito a RLS. `TenantTransactionManager` define a empresa a cada transação; código fora de `@Transactional` não enxerga dado algum. Tabela nova com `tenant_id` exige política RLS, `grant` e FKs compostas `(tenant_id, id)`.
 - Todo endpoint declara `@PreAuthorize` (há teste que verifica). Consultas a `employee` usam `PeopleFilter` (ou ao menos `PeopleFilter.scope()`); todo indicador deve abrir a lista de pessoas com o mesmo recorte.
 - **Dado de colaborador entra só por `EmployeeHub.record`**, seja formulário, importação ou conector (em volume, `recordAll`; depois, `received`). Nunca atualizar `employee` diretamente: ela é derivada de `employee_claim`.
@@ -14,6 +14,7 @@ Escopo e fases: `docs/documento-mestre.md`. Desenvolver uma fase por vez. Comand
 - Tarefa: consultas usam `TaskService.visible()`; o nome do colaborador só aparece para quem pode vê-lo em Pessoas. Tabela lida por rotina agendada passa por função `security definer` que devolve no máximo identificadores; o trabalho roda por `ActAs`, com o acesso atual de quem configurou.
 - Conector: toda saída de rede para endereço digitado usa `SafeHttp`, fora de transação; o resultado entra por `ImportService`, nunca direto no Hub. Credencial nunca volta em resposta, log ou auditoria.
 - Automação: os fatos nascem de triggers do banco nas próprias tabelas (V6), nunca de chamadas espalhadas pelo código. Gatilho novo: trigger ou `companies_with_automation_work`, `Rule.Trigger` e `TRIGGER` em `Automations.tsx`.
+- Assistente: consulta nova entra em `AssistantTools`, chamando o endpoint existente (assim valem `@PreAuthorize` e o recorte). Nunca altera dados; devolve só o necessário, sem nome, CPF ou salário de colaborador. Atalhos vêm da consulta, não do modelo. O histórico enviado é só acrescentado, nunca reescrito.
 - Migração já publicada não se edita; crie `V2__...`.
 
 ## Frontend
