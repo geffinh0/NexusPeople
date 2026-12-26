@@ -49,7 +49,7 @@ public record PeopleFilter(String q, String status, UUID department, UUID unit, 
                 + (Actor.require().can(Permission.PEOPLE_SENSITIVE) ? ", case when e.cpf_index is null then 'CPF' end)" : ")");
     }
 
-    static String incompleteSql() { return "(e.status <> 'WITHDRAWN' and " + missing() + " <> '')"; }
+    static String incompleteSql() { return "(e.status <> 'WITHDRAWN' and e.anonymized_at is null and " + missing() + " <> '')"; }
 
     /** Condição sobre employee (alias e), já com a restrição de acesso de quem consulta. */
     public String where() {

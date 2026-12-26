@@ -24,6 +24,7 @@ import java.util.stream.Collectors;
 
 @Service
 public class SessionService {
+    static final String PASSWORD = "PASSWORD";
     static final int LIFETIME_HOURS = 12;
     static final int IDLE_MINUTES = 60;
     private static final int MAX_FAILURES_PER_ACCOUNT_AND_IP = 5;
@@ -71,7 +72,7 @@ public class SessionService {
         }
         db.sql("delete from login_failure where email = :email and ip = :ip")
                 .param("email", Vault.sha256(email)).param("ip", ip()).update();
-        return Optional.of(open(account.get(), null));
+        return Optional.of(open(account.get(), null, PASSWORD));
     }
 
     /** Cada empresa a que a pessoa tem acesso vê a tentativa na própria auditoria; sem empresa, fica na da plataforma. */
@@ -85,8 +86,14 @@ public class SessionService {
         }
     }
 
+    /** Quem perdeu o acesso a todas as empresas não entra por uma conta externa. */
+    Optional<String> openIfMember(Account account, String method) {
+        scope.enter(account.id(), null, false);
+        return memberships(account.id()).isEmpty() ? Optional.empty() : Optional.of(open(account, null, method));
+    }
+
     /** Abre a sessão já na empresa indicada ou, sem indicação, na primeira a que a pessoa tem acesso. */
-    String open(Account account, UUID preferredTenant) {
+    String open(Account account, UUID preferredTenant, String method) {
         scope.enter(account.id(), null, account.platformAdmin());
         var companies = memberships(account.id());
         UUID tenant = preferredTenant != null ? preferredTenant
@@ -94,12 +101,12 @@ public class SessionService {
         String token = Vault.newToken();
         db.sql("delete from user_session where expires_at < now()").update();
         db.sql("""
-                insert into user_session (token_hash, user_id, tenant_id, expires_at)
-                values (:hash, :user, cast(:tenant as uuid), now() + make_interval(hours => :hours))""")
-                .param("hash", Vault.sha256(token)).param("user", account.id())
+                insert into user_session (token_hash, user_id, tenant_id, expires_at, method)
+                values (:hash, :user, cast(:tenant as uuid), now() + make_interval(hours => :hours), :method)""")
+                .param("hash", Vault.sha256(token)).param("user", account.id()).param("method", method)
                 .param("tenant", tenant == null ? null : tenant.toString()).param("hours", LIFETIME_HOURS).update();
         scope.enter(account.id(), tenant, account.platformAdmin());
-        audit.write(tenant, account.id(), displayName(account, tenant), "LOGIN", null, null, Map.of());
+        audit.write(tenant, account.id(), displayName(account, tenant), "LOGIN", null, null, method.equals(PASSWORD) ? Map.of() : Map.of("method", method));
         return token;
     }
 

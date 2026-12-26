@@ -2,6 +2,7 @@ package com.nexuspeople.access;
 
 import com.nexuspeople.shared.ApiException;
 import com.nexuspeople.shared.Audit;
+import com.nexuspeople.shared.Mailer;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
@@ -32,7 +33,8 @@ public class UserController {
     record Access(@NotBlank(message = "Informe o nome.") @Size(max = 200) String name,
                   @NotNull(message = "Escolha um perfil.") UUID roleId, List<UUID> departmentIds, List<UUID> unitIds,
                   @NotNull Boolean enabled) {}
-    record InviteLink(String token) {}
+    /** @param emailed o convite também foi para o e-mail da pessoa */
+    record InviteLink(String token, boolean emailed) {}
     record UserView(UUID id, String email, String name, UUID roleId, String roleName, String status,
                     List<UUID> departmentIds, List<UUID> unitIds, boolean self) {}
     record RoleInput(@NotBlank(message = "Informe o nome do perfil.") @Size(max = 80) String name, @Size(max = 300) String description,
@@ -44,11 +46,13 @@ public class UserController {
     private final JdbcClient db;
     private final InvitationService invitations;
     private final Audit audit;
+    private final Mailer mailer;
 
-    UserController(JdbcClient db, InvitationService invitations, Audit audit) {
+    UserController(JdbcClient db, InvitationService invitations, Audit audit, Mailer mailer) {
         this.db = db;
         this.invitations = invitations;
         this.audit = audit;
+        this.mailer = mailer;
     }
 
     @GetMapping("/api/users")
@@ -76,7 +80,7 @@ public class UserController {
         String token = invitations.invite(Actor.require().tenantId(), body.email(), body.name().trim(), body.roleId(), departments, units);
         audit.record("USER_INVITED", "USER", null, Map.of("user", body.name().trim(), "email", SessionService.normalizeEmail(body.email()),
                 "role", roleName(body.roleId()), "reach", reach(departments, units)));
-        return new InviteLink(token);
+        return new InviteLink(token, mailer.enabled());
     }
 
     @PostMapping("/api/users/{id}/invitation")
@@ -85,7 +89,7 @@ public class UserController {
         var target = target(id);
         if (!target.status().equals("INVITED")) throw ApiException.conflict("Esta pessoa já aceitou o convite.");
         audit.record("INVITATION_RENEWED", "USER", id, Map.of("user", target.name()));
-        return new InviteLink(invitations.issue(Actor.require().tenantId(), id));
+        return new InviteLink(invitations.issue(Actor.require().tenantId(), id), mailer.enabled());
     }
 
     @PutMapping("/api/users/{id}")

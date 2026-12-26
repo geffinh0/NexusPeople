@@ -32,6 +32,16 @@ nexus:
   internal-hosts: ${NEXUS_INTERNAL_HOSTS:}
   # Espaço para documentos de cada empresa, em MB. Os arquivos ficam cifrados no banco e entram no backup.
   documents-quota-mb: ${NEXUS_DOCUMENTS_QUOTA_MB:5120}
+  # Endereço da plataforma, usado nos links dos e-mails.
+  public-url: ${NEXUS_PUBLIC_URL:}
+  # E-mail: sem servidor, nada é enviado e os avisos ficam só na plataforma.
+  mail:
+    host: ${NEXUS_SMTP_HOST:}
+    port: ${NEXUS_SMTP_PORT:587}
+    user: ${NEXUS_SMTP_USER:}
+    password: ${NEXUS_SMTP_PASSWORD:}
+    from: ${NEXUS_SMTP_FROM:}
+    security: ${NEXUS_SMTP_SECURITY:starttls} # starttls, ssl ou none
   # Assistente: sem chave, fica indisponível. Com chave, cada empresa ainda decide se liga.
   assistant:
     api-key: ${NEXUS_ANTHROPIC_API_KEY:}

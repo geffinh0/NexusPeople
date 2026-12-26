@@ -104,7 +104,9 @@ public class EmployeeHub {
         }
         if (!newIds.isEmpty()) db.sql("insert into employee (id, tenant_id, full_name) select id, ctx_tenant(), name from unnest(:ids, :names) as x (id, name)")
                 .param("ids", newIds.toArray(UUID[]::new)).param("names", newNames.toArray(String[]::new)).update();
-        lock(entries.stream().map(Entry::employeeId).filter(Objects::nonNull).toList());
+        var known = entries.stream().map(Entry::employeeId).filter(Objects::nonNull).toList();
+        lock(known);
+        assertIdentified(known);
 
         var official = authorities();
         var claims = claims(ids);
@@ -204,6 +206,7 @@ public class EmployeeHub {
      */
     public void merge(UUID keep, UUID gone) {
         lock(List.of(keep, gone).stream().sorted().toList());
+        assertIdentified(List.of(keep, gone));
         record Moved(EmployeeField field, UUID sourceId, String value, String method, boolean selected) {}
         var moved = db.sql("select field, source_id, value, method, selected from employee_claim where employee_id = :id and field <> 'FULL_NAME'"
                         + " and not exists (select 1 from employee_claim k where k.employee_id = :keep and k.field = employee_claim.field and k.source_id = employee_claim.source_id)")
@@ -229,6 +232,7 @@ public class EmployeeHub {
 
     /** Falso quando a matrícula já está ligada a alguém nesta fonte. */
     public boolean link(UUID employeeId, UUID sourceId, String externalId) {
+        assertIdentified(List.of(employeeId));
         return db.sql("""
                 insert into employee_external_id (tenant_id, source_id, external_id, employee_id)
                 values (ctx_tenant(), :source, :external, :id) on conflict do nothing""")
@@ -254,6 +258,7 @@ public class EmployeeHub {
     /** Decisão de uma pessoa sobre qual fonte vale em um campo divergente sem fonte oficial. */
     public void decide(UUID employeeId, EmployeeField field, UUID sourceId) {
         lock(List.of(employeeId));
+        assertIdentified(List.of(employeeId));
         var official = authorities();
         var claims = claims(List.of(employeeId)).get(employeeId);
         var before = List.copyOf(claims);
@@ -415,6 +420,17 @@ public class EmployeeHub {
 
     private static String value(Map<EmployeeField, Claim> current, EmployeeField field) {
         return current.containsKey(field) ? current.get(field).value() : null;
+    }
+
+    private void assertIdentified(List<UUID> employees) {
+        if (db.sql("select exists (select 1 from employee where id = any(:ids) and anonymized_at is not null)").param("ids", employees.toArray(UUID[]::new)).query(Boolean.class).single())
+            throw ApiException.conflict("Este cadastro foi anonimizado e não pode mais ser alterado.");
+    }
+
+    /** Apaga em definitivo o que identifica as pessoas cujo prazo de guarda terminou. As regras estão na função do banco. */
+    public void anonymize(List<UUID> employees) {
+        lock(employees);
+        for (var id : employees) db.sql("select anonymize_employee(:id)").param("id", id).query().listOfRows();
     }
 
     private void lock(List<UUID> employees) {

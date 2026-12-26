@@ -16,12 +16,14 @@ public enum Permission {
     VIEWS_SHARE("Análises", "Compartilhar painéis e relatórios com a empresa"),
     TASKS_USE("Operação", "Criar tarefas e tratar aquelas de que participa"),
     TASKS_MANAGE("Operação", "Ver e gerenciar todas as tarefas, processos e modelos"),
+    RECRUITING_MANAGE("Operação", "Gerenciar vagas e candidatos"),
     AUTOMATIONS_MANAGE("Operação", "Criar automações para a empresa"),
     ASSISTANT_USE("Operação", "Fazer perguntas ao assistente"),
     ORG_MANAGE("Administração", "Gerenciar unidades, departamentos, cargos e centros de custo"),
     USERS_VIEW("Administração", "Consultar usuários e perfis"),
     USERS_MANAGE("Administração", "Convidar usuários e alterar acessos"),
     ROLES_MANAGE("Administração", "Criar e editar perfis de acesso"),
+    PRIVACY_MANAGE("Administração", "Cuidar da privacidade: pedidos de titulares e fim do prazo de guarda"),
     COMPANY_MANAGE("Administração", "Editar dados da empresa"),
     AUDIT_VIEW("Administração", "Consultar a auditoria de toda a empresa");
 

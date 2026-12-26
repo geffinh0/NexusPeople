@@ -4,6 +4,7 @@ import com.nexuspeople.access.Actor;
 import com.nexuspeople.access.Permission;
 import com.nexuspeople.datahub.PeopleFilter;
 import com.nexuspeople.operations.ProcessController;
+import com.nexuspeople.recruiting.RecruitingController;
 import com.nexuspeople.shared.ApiException;
 import com.nexuspeople.shared.Audit;
 import com.nexuspeople.shared.NexusProperties;
@@ -83,13 +84,15 @@ public class DocumentController {
         String person = views && me.can(Permission.PEOPLE_VIEW) ? "exists (select 1 from employee e where e.id = d.employee_id" + PeopleFilter.scope() + ")" : "false";
         String process = me.can(Permission.TASKS_USE) ? "(d.created_by = ctx_user()" + (views ? " or d.employee_id is null" : "") + ") and exists (select 1 from process p where p.id = d.process_id and "
                 + ProcessController.visible() + ")" : "false";
-        return "(" + category + " and (" + person + " or " + process + "))";
+        String candidate = me.can(Permission.RECRUITING_MANAGE) ? "exists (select 1 from candidate k join vacancy v on v.id = k.vacancy_id where k.id = d.candidate_id" + RecruitingController.scope() + ")" : "false";
+        return "(" + category + " and (" + person + " or " + process + " or " + candidate + "))";
     }
 
     /** Quem gerencia documentos altera os que vê; quem enviou altera os seus enquanto o processo está aberto. */
     private static String editable() {
         return Actor.require().can(Permission.DOCUMENTS_MANAGE) ? "true"
-                : "(d.created_by = ctx_user() and exists (select 1 from process o where o.id = d.process_id and o.status = 'OPEN'))";
+                : "(d.created_by = ctx_user() and exists (select 1 from process o where o.id = d.process_id and o.status = 'OPEN')"
+                + (Actor.require().can(Permission.RECRUITING_MANAGE) ? " or d.candidate_id is not null and d.employee_id is null)" : ")");
     }
 
     private Target target(UUID id) {
@@ -106,14 +109,16 @@ public class DocumentController {
     ////////////////////////////////////////////////////////////// consulta
 
     @GetMapping("/api/documents")
-    @PreAuthorize("hasAnyAuthority('DOCUMENTS_VIEW', 'TASKS_USE')")
+    @PreAuthorize("hasAnyAuthority('DOCUMENTS_VIEW', 'TASKS_USE', 'RECRUITING_MANAGE')")
     @Transactional(readOnly = true)
-    public Page list(@RequestParam(required = false) UUID employee, @RequestParam(required = false) UUID process, @RequestParam(required = false) UUID category,
+    public Page list(@RequestParam(required = false) UUID employee, @RequestParam(required = false) UUID process, @RequestParam(required = false) UUID candidate,
+                     @RequestParam(required = false) UUID category,
                      @RequestParam(defaultValue = "all") String state, @RequestParam(defaultValue = "30") int days, @RequestParam(defaultValue = "0") int page) {
         var where = new StringBuilder(" where ").append(visible());
         var params = PeopleFilter.scopeParams();
         if (employee != null) { where.append(" and d.employee_id = :employee"); params.put("employee", employee); }
         if (process != null) { where.append(" and d.process_id = :process"); params.put("process", process); }
+        if (candidate != null) { where.append(" and d.candidate_id = :candidate"); params.put("candidate", candidate); }
         if (category != null) { where.append(" and d.category_id = :category"); params.put("category", category); }
         if (state.equals("expired")) where.append(" and ").append(CURRENT).append(" and d.expires_on < brazil_today()");
         if (state.equals("expiring")) {
@@ -137,7 +142,7 @@ public class DocumentController {
     private static final String CURRENT = "not exists (select 1 from employee x where x.id = d.employee_id and employee_situation(x.status, x.hired_on, x.terminated_on, brazil_today()) in ('TERMINATED', 'WITHDRAWN'))";
 
     @GetMapping("/api/documents/{id}/versions")
-    @PreAuthorize("hasAnyAuthority('DOCUMENTS_VIEW', 'TASKS_USE')")
+    @PreAuthorize("hasAnyAuthority('DOCUMENTS_VIEW', 'TASKS_USE', 'RECRUITING_MANAGE')")
     @Transactional(readOnly = true)
     public List<Version> versions(@PathVariable UUID id) {
         target(id);
@@ -179,13 +184,13 @@ public class DocumentController {
     ////////////////////////////////////////////////////////////// envio e alteração
 
     @PostMapping("/api/documents")
-    @PreAuthorize("hasAnyAuthority('DOCUMENTS_MANAGE', 'TASKS_USE')")
+    @PreAuthorize("hasAnyAuthority('DOCUMENTS_MANAGE', 'TASKS_USE', 'RECRUITING_MANAGE')")
     @ResponseStatus(HttpStatus.CREATED)
-    public Created create(@RequestParam(required = false) MultipartFile file, @RequestParam(required = false) UUID employeeId, @RequestParam(required = false) UUID processId,
+    public Created create(@RequestParam(required = false) MultipartFile file, @RequestParam(required = false) UUID employeeId, @RequestParam(required = false) UUID processId, @RequestParam(required = false) UUID candidateId,
                           @RequestParam UUID categoryId, @RequestParam(required = false) String title, @RequestParam(required = false) LocalDate expiresOn,
                           @RequestParam(required = false) String externalUrl) {
         var me = Actor.require();
-        if ((employeeId == null) == (processId == null)) throw ApiException.invalid("Diga de quem ou de qual processo é o documento.");
+        if (java.util.stream.Stream.of(employeeId, processId, candidateId).filter(java.util.Objects::nonNull).count() != 1) throw ApiException.invalid("Diga de quem ou de qual processo é o documento.");
         String url = url(externalUrl);
         var content = file == null && url != null ? null : DocumentFile.of(file);
         if (processId != null) {
@@ -195,25 +200,32 @@ public class DocumentController {
             if (process == null) throw ApiException.notFound();
             if (!process.status().equals("OPEN") && !me.can(Permission.DOCUMENTS_MANAGE)) throw ApiException.conflict("O processo já foi encerrado.");
             employeeId = process.employeeId();
+        } else if (candidateId != null) {
+            var employee = !me.can(Permission.RECRUITING_MANAGE) ? List.<UUID[]>of() : db.sql("select k.employee_id from candidate k join vacancy v on v.id = k.vacancy_id where k.id = :id" + RecruitingController.scope())
+                    .params(PeopleFilter.scopeParams()).param("id", candidateId).query((rs, i) -> new UUID[]{rs.getObject(1, UUID.class)}).list();
+            if (employee.isEmpty()) throw ApiException.notFound();
+            employeeId = employee.getFirst()[0];
         } else {
             if (!me.can(Permission.DOCUMENTS_MANAGE) || !me.can(Permission.PEOPLE_VIEW)) throw ApiException.forbidden("Só quem gerencia documentos pode anexar ao cadastro.");
             if (db.sql("select 1 from employee e where e.id = :id" + PeopleFilter.scope()).params(PeopleFilter.scopeParams()).param("id", employeeId).query(Integer.class).optional().isEmpty())
                 throw ApiException.notFound();
         }
+        if (employeeId != null && db.sql("select exists (select 1 from employee where id = :id and anonymized_at is not null)").param("id", employeeId).query(Boolean.class).single())
+            throw ApiException.conflict("Este cadastro foi anonimizado e não recebe mais documentos.");
         assertCategory(categoryId);
         if (title != null && title.length() > 200) throw ApiException.invalid("O título passa de 200 caracteres.");
         UUID id = db.sql("""
-                insert into document (tenant_id, category_id, employee_id, process_id, title, expires_on, external_url, created_by)
-                values (ctx_tenant(), :category, :employee, :process, :title, :expires, :url, ctx_user()) returning id""")
+                insert into document (tenant_id, category_id, employee_id, process_id, candidate_id, title, expires_on, external_url, created_by)
+                values (ctx_tenant(), :category, :employee, :process, :candidate, :title, :expires, :url, ctx_user()) returning id""")
                 .param("category", categoryId).param("employee", employeeId, java.sql.Types.OTHER).param("process", processId, java.sql.Types.OTHER)
-                .param("title", title == null ? "" : title.strip()).param("expires", expiresOn).param("url", url).query(UUID.class).single();
+                .param("candidate", candidateId, java.sql.Types.OTHER).param("title", title == null ? "" : title.strip()).param("expires", expiresOn).param("url", url).query(UUID.class).single();
         if (content != null) store(id, content);
         record("DOCUMENT_ADDED", target(id), Map.of());
         return new Created(id);
     }
 
     @PostMapping("/api/documents/{id}/versions")
-    @PreAuthorize("hasAnyAuthority('DOCUMENTS_MANAGE', 'TASKS_USE')")
+    @PreAuthorize("hasAnyAuthority('DOCUMENTS_MANAGE', 'TASKS_USE', 'RECRUITING_MANAGE')")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void addVersion(@PathVariable UUID id, @RequestParam MultipartFile file) {
         var target = toEdit(id);
@@ -224,7 +236,7 @@ public class DocumentController {
     }
 
     @PutMapping("/api/documents/{id}")
-    @PreAuthorize("hasAnyAuthority('DOCUMENTS_MANAGE', 'TASKS_USE')")
+    @PreAuthorize("hasAnyAuthority('DOCUMENTS_MANAGE', 'TASKS_USE', 'RECRUITING_MANAGE')")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void update(@PathVariable UUID id, @Valid @RequestBody Edit body) {
         toEdit(id);
@@ -240,7 +252,7 @@ public class DocumentController {
     }
 
     @GetMapping("/api/documents/{id}/file")
-    @PreAuthorize("hasAnyAuthority('DOCUMENTS_VIEW', 'TASKS_USE')")
+    @PreAuthorize("hasAnyAuthority('DOCUMENTS_VIEW', 'TASKS_USE', 'RECRUITING_MANAGE')")
     public ResponseEntity<byte[]> download(@PathVariable UUID id, @RequestParam(required = false) Integer version) {
         var target = target(id);
         record Stored(UUID id, int number, String fileName, byte[] content) {}
@@ -253,7 +265,7 @@ public class DocumentController {
     }
 
     @DeleteMapping("/api/documents/{id}")
-    @PreAuthorize("hasAnyAuthority('DOCUMENTS_MANAGE', 'TASKS_USE')")
+    @PreAuthorize("hasAnyAuthority('DOCUMENTS_MANAGE', 'TASKS_USE', 'RECRUITING_MANAGE')")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void delete(@PathVariable UUID id) {
         var target = toEdit(id);
@@ -264,7 +276,7 @@ public class DocumentController {
     ////////////////////////////////////////////////////////////// categorias
 
     @GetMapping("/api/document-categories")
-    @PreAuthorize("hasAnyAuthority('DOCUMENTS_VIEW', 'DOCUMENTS_MANAGE', 'TASKS_USE')")
+    @PreAuthorize("hasAnyAuthority('DOCUMENTS_VIEW', 'DOCUMENTS_MANAGE', 'TASKS_USE', 'RECRUITING_MANAGE')")
     @Transactional(readOnly = true)
     public List<Category> categories() {
         return db.sql("select id, name, restricted, required, retention_years, active from document_category order by active desc, lower(name)").query(Category.class).list();

@@ -4,6 +4,7 @@ import com.nexuspeople.shared.ApiException;
 import com.nexuspeople.shared.Audit;
 import com.nexuspeople.shared.TenantScope;
 import com.nexuspeople.shared.Vault;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -14,7 +15,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 
-/** Convites de uso único. Enquanto não há envio de e-mail, quem convida recebe o link e o repassa. */
+/** Convites de uso único. Quem convida recebe o link para repassar; com servidor de e-mail configurado, ele também é enviado. */
 @Service
 public class InvitationService {
     record Preview(String company, String email, String name) {}
@@ -26,13 +27,18 @@ public class InvitationService {
     private final SessionService sessions;
     private final PasswordEncoder passwords;
     private final Audit audit;
+    private final IdentityService identities;
+    private final ApplicationEventPublisher events;
 
-    InvitationService(JdbcClient db, TenantScope scope, SessionService sessions, PasswordEncoder passwords, Audit audit) {
+    InvitationService(JdbcClient db, TenantScope scope, SessionService sessions, PasswordEncoder passwords, Audit audit, IdentityService identities,
+                      ApplicationEventPublisher events) {
         this.db = db;
         this.scope = scope;
         this.sessions = sessions;
         this.passwords = passwords;
         this.audit = audit;
+        this.identities = identities;
+        this.events = events;
     }
 
     /** Cria (ou reaproveita) a conta e o vínculo com a empresa do contexto atual. A resposta é igual nos dois casos. */
@@ -58,6 +64,8 @@ public class InvitationService {
                 insert into invitation (token_hash, tenant_id, membership_id, expires_at)
                 values (:hash, :tenant, :m, now() + interval '7 days')""")
                 .param("hash", Vault.sha256(token)).param("tenant", tenantId).param("m", membershipId).update();
+        events.publishEvent(db.sql("select u.email, t.name from membership m join app_user u on u.id = m.user_id join tenant t on t.id = m.tenant_id where m.id = :m").param("m", membershipId)
+                .query((rs, i) -> new InvitationMailer.Issued(rs.getString(1), rs.getString(2), token)).single());
         return token;
     }
 
@@ -83,11 +91,28 @@ public class InvitationService {
                 return Optional.empty();
             }
         }
+        return Optional.of(finish(found, account, SessionService.PASSWORD));
+    }
+
+    /**
+     * Aceite por quem chegou com uma conta externa já validada e o convite em mãos; a conta fica ligada, sem criar senha.
+     * Quem já tem senha entra com ela e liga a conta depois, para o convite não servir de atalho a um acesso existente.
+     */
+    @Transactional
+    public String accept(String token, IdentityService.External who) {
+        var found = find(token);
+        var account = sessions.findAccount(found.invited.email()).orElseThrow();
+        if (account.passwordHash() != null || account.platformAdmin()) throw ApiException.conflict("Você já tem uma conta. Aceite o convite com a sua senha.");
+        identities.attach(account.id(), who);
+        return finish(found, account, who.provider().name());
+    }
+
+    private String finish(Found found, SessionService.Account account, String method) {
         db.sql("update membership set status = 'ACTIVE', accepted_at = now() where id = :id").param("id", found.pending.membershipId()).update();
         db.sql("delete from invitation where membership_id = :id").param("id", found.pending.membershipId()).update();
         audit.write(found.pending.tenantId(), account.id(), found.invited.name(), "INVITATION_ACCEPTED", "USER",
                 found.pending.membershipId(), Map.of("email", account.email()));
-        return Optional.of(sessions.open(account, found.pending.tenantId()));
+        return sessions.open(account, found.pending.tenantId(), method);
     }
 
     private record Found(Pending pending, Invited invited) {}

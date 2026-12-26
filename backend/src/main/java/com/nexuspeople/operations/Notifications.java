@@ -3,6 +3,9 @@ package com.nexuspeople.operations;
 import com.nexuspeople.access.Actor;
 import com.nexuspeople.access.Permission;
 import com.nexuspeople.datahub.PeopleFilter;
+import com.nexuspeople.shared.Mailer;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotNull;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -26,8 +29,31 @@ public class Notifications {
     record Inbox(List<View> items, long unread) {}
 
     private final JdbcClient db;
+    private final Mailer mailer;
 
-    Notifications(JdbcClient db) { this.db = db; }
+    Notifications(JdbcClient db, Mailer mailer) {
+        this.db = db;
+        this.mailer = mailer;
+    }
+
+    /** @param available a instalação tem um servidor de e-mail */
+    record EmailChoice(boolean available, EmailMode mode) {}
+    record EmailInput(@NotNull EmailMode mode) {}
+    enum EmailMode { OFF, DAILY, NOW }
+
+    @GetMapping("/email")
+    @PreAuthorize("hasAuthority('MEMBER')")
+    @Transactional(readOnly = true)
+    public EmailChoice email() {
+        return new EmailChoice(mailer.enabled(), EmailMode.valueOf(db.sql("select email_notices from membership where tenant_id = ctx_tenant() and user_id = ctx_user()").query(String.class).single()));
+    }
+
+    @PutMapping("/email")
+    @PreAuthorize("hasAuthority('MEMBER')")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void email(@Valid @RequestBody EmailInput body) {
+        db.sql("update membership set email_notices = :mode where tenant_id = ctx_tenant() and user_id = ctx_user()").param("mode", body.mode().name()).update();
+    }
 
     @GetMapping
     @PreAuthorize("hasAuthority('MEMBER')")
