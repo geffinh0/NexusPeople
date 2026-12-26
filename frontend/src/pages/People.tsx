@@ -2,7 +2,8 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { LayoutGrid, List } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useForm } from 'react-hook-form'
-import { Link, useNavigate, useSearchParams } from 'react-router'
+import { Link, useNavigate } from 'react-router'
+import { useAddress } from '../params'
 import { api, ApiError, useApi, useCan, useSave, useStructure, type FieldType, type Source, type StructureKind } from '../api'
 import { ago, formatDate, parseMoney, plural, STATUS, STATUS_FILTER, STATUS_INPUT, statusTone, today } from '../format'
 import { Avatar } from '../botany'
@@ -15,7 +16,7 @@ const CONTEXT: [string, string[]][] = [['Admissão de', ['hiredFrom', 'hiredTo']
 
 export function People() {
   const can = useCan()
-  const [params, setParams] = useSearchParams()
+  const [params, setParams] = useAddress()
   const structure = useStructure()
   const sources = useApi<Source[]>('/sources', can('SOURCES_VIEW') || can('PEOPLE_EDIT'))
   const [text, setText] = useState(params.get('q') ?? '')
@@ -201,7 +202,7 @@ export function PersonPicker({ label = 'Colaborador', hint, value, onChange }: {
 export interface Due { id: string; fullName: string; department: string | null; field: string; label: string; date: string; calculated: boolean }
 
 export function Deadlines() {
-  const [params, setParams] = useSearchParams()
+  const [params, setParams] = useAddress()
   const structure = useStructure()
   const set = (name: string, value: string) => setParams((p) => { if (value) p.set(name, value); else p.delete(name); return p }, { replace: true })
   const days = params.get('days') ?? '60', only = params.get('campo') ?? ''

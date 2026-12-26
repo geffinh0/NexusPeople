@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { useForm } from 'react-hook-form'
-import { Link, useSearchParams } from 'react-router'
+import { Link } from 'react-router'
+import { useAddress } from '../params'
 import { api, useApi, useCan, useSave, useSession, useStructure, type Source } from '../api'
 import { BarList, ChartCard, TimeChart } from '../charts'
 import { ago, formatDate, METHOD, plural, today } from '../format'
@@ -100,7 +101,7 @@ export function Overview() {
   const can = useCan()
   const { data: session } = useSession()
   const structure = useStructure()
-  const [params, setParams] = useSearchParams()
+  const [params, setParams] = useAddress()
   const views = useApi<View<Definition>[]>('/views?kind=DASHBOARD')
   const counts = useApi<Counts>('/overview')
   const [draft, setDraft] = useState<Definition | null>(null)

@@ -1,6 +1,6 @@
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
-import { useSearchParams } from 'react-router'
+import { useAddress } from '../params'
 import { api, download, useApi, useCan, useSave, useStructure, type Source, type StructureKind } from '../api'
 import { formatDate, plural, STATUS_FILTER } from '../format'
 import { Button, CheckList, Empty, ErrorNote, Input, Loaded, PageHead, Select } from '../ui'
@@ -27,7 +27,7 @@ export function Reports() {
   const columns = useApi<Option[]>('/reports/columns')
   const sources = useApi<Source[]>('/sources', can('SOURCES_VIEW'))
   const views = useApi<View<Definition>[]>('/views?kind=REPORT')
-  const [params, setParams] = useSearchParams()
+  const [params, setParams] = useAddress()
   const [draft, setDraft] = useState<Definition | null>(null)
   const [saving, setSaving] = useState<'new' | 'edit' | null>(null)
   const current = views.data?.find((v) => v.id === params.get('relatorio'))

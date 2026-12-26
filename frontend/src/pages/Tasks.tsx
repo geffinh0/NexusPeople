@@ -2,7 +2,8 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { Kanban, List } from 'lucide-react'
 import { useState } from 'react'
 import { useForm } from 'react-hook-form'
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
+import { Link, useNavigate, useParams } from 'react-router'
+import { useAddress } from '../params'
 import { api, ApiError, useApi, useCan, useSave } from '../api'
 import { ago, formatDate, formatDateTime, plural, today } from '../format'
 import { Button, CheckList, Dialog, Empty, ErrorNote, Field, Input, Loaded, PageHead, Select, Status } from '../ui'
@@ -67,7 +68,7 @@ export function TaskTable({ items }: { items: TaskRow[] }) {
 export function Tasks() {
   const can = useCan()
   const users = useUsers()
-  const [params, setParams] = useSearchParams()
+  const [params, setParams] = useAddress()
   const [adding, setAdding] = useState(params.get('nova') === 'sim')
   const [board, setBoard] = useState(localStorage.getItem('nexus-tarefas') === 'quadro')
   const show = (value: boolean) => { setBoard(value); localStorage.setItem('nexus-tarefas', value ? 'quadro' : 'lista') }
@@ -244,7 +245,7 @@ const Fields = ({ values, hidden }: { values: Record<string, string>; hidden: nu
 
 export function Calendar() {
   const can = useCan()
-  const [params, setParams] = useSearchParams()
+  const [params, setParams] = useAddress()
   const month = params.get('mes') ?? today().slice(0, 7), all = params.get('scope') === 'all'
   const [y, m] = month.split('-').map(Number) as [number, number]
   const days = new Date(y, m, 0).getDate(), blank = new Date(y, m - 1, 1).getDay()

@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useForm } from 'react-hook-form'
-import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
+import { Link, useNavigate, useParams } from 'react-router'
+import { useAddress } from '../params'
 import { api, ApiError, useApi, useCan, useSave, useStructure, type StructureKind } from '../api'
 import { ago, formatDate, formatDateTime, plural, today } from '../format'
 import { Button, Dialog, Empty, ErrorNote, Field, Input, Loaded, PageHead, Select, Status, toast } from '../ui'
@@ -23,7 +24,7 @@ const closed = (v: Vacancy) => v.status === 'FILLED' || v.status === 'CANCELLED'
 
 export function Vacancies() {
   const navigate = useNavigate()
-  const [params, setParams] = useSearchParams()
+  const [params, setParams] = useAddress()
   const [adding, setAdding] = useState(false)
   const showClosed = params.get('encerradas') === 'sim'
   return (

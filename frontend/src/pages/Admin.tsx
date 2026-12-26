@@ -2,7 +2,8 @@ import { useAssistant } from './Assistant'
 import { Fragment, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { api, download, useApi, useCan, useSave, useStructure, type Permission, type StructureItem, type StructureKind } from '../api'
-import { Link, useSearchParams } from 'react-router'
+import { Link } from 'react-router'
+import { useAddress } from '../params'
 import { formatDate, formatDateTime, formatTaxId, METHOD, plural, STRUCTURE } from '../format'
 import { Button, CheckList, CopyLink, Dialog, Empty, ErrorNote, Input, Loaded, PageHead, Select, Status } from '../ui'
 import { FIELDS } from './People'
@@ -299,7 +300,7 @@ const DETAILS: Record<string, string> = {
 interface Entry { id: number; at: string; actorName: string | null; action: string; entityType: string | null; entityId: string | null; detail: Record<string, unknown>; ip: string | null }
 
 export function AuditLog({ path }: { path: string }) {
-  const [params, setParams] = useSearchParams()
+  const [params, setParams] = useAddress()
   const [f, setF] = useState({ action: '', from: '', to: '', actor: '' })
   const entity = params.get('entity')
   const change = (part: Partial<typeof f>) => { setF({ ...f, ...part }); setStack([]) }

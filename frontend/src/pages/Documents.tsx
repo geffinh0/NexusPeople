@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { useForm } from 'react-hook-form'
-import { Link, useSearchParams } from 'react-router'
+import { Link } from 'react-router'
+import { useAddress } from '../params'
 import { api, download, useApi, useCan, useSave, useStructure, type StructureKind } from '../api'
 import { ago, formatDate, formatDateTime, plural } from '../format'
 import { Button, Dialog, Empty, ErrorNote, Field, Input, Loaded, PageHead, Select, Status } from '../ui'
@@ -128,7 +129,7 @@ function DocumentDialog({ doc: d, onClose }: { doc: Doc; onClose: () => void }) 
 const STATE: [string, string][] = [['all', 'Todos'], ['expired', 'Vencidos'], ['expiring', 'Vencem em 30 dias']]
 
 export function Documents() {
-  const [params, setParams] = useSearchParams()
+  const [params, setParams] = useAddress()
   const categories = useCategories()
   const actions = useDocumentActions()
   const [editing, setEditing] = useState<Doc>()
@@ -172,7 +173,7 @@ interface MissingRow { employeeId: string; employee: string; department: string 
 
 export function MissingDocuments() {
   const can = useCan()
-  const [params, setParams] = useSearchParams()
+  const [params, setParams] = useAddress()
   const structure = useStructure()
   const categories = useCategories()
   const [adding, setAdding] = useState<MissingRow>()

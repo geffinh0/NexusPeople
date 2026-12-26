@@ -1,6 +1,7 @@
 import { useState, type CSSProperties, type ReactNode } from 'react'
 import { useForm } from 'react-hook-form'
-import { Link, useSearchParams } from 'react-router'
+import { Link } from 'react-router'
+import { useAddress } from '../params'
 import { api, useApi, useCan, useSave, type Source } from '../api'
 import { FIELDS } from './People'
 import { ago, CATEGORY, formatValue, METHOD, plural, STATUS } from '../format'
@@ -132,7 +133,7 @@ interface Comparison {
 
 export function Compare() {
   const sources = useApi<Source[]>('/sources')
-  const [params, setParams] = useSearchParams()
+  const [params, setParams] = useAddress()
   const a = params.get('a') ?? '', b = params.get('b') ?? ''
   const query = useApi<Comparison>(`/sources/compare?a=${a}&b=${b}`, !!a && !!b && a !== b)
   const name = (id: string) => sources.data?.find((s) => s.id === id)?.name ?? ''
