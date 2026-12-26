@@ -1,5 +1,6 @@
 package com.nexuspeople.company;
 
+import com.nexuspeople.access.Actor;
 import com.nexuspeople.shared.ApiException;
 import com.nexuspeople.shared.Audit;
 import jakarta.validation.Valid;
@@ -84,6 +85,7 @@ public class SettingsController {
     @PreAuthorize("hasAuthority('ORG_MANAGE')")
     @ResponseStatus(HttpStatus.CREATED)
     public void addHoliday(@Valid @RequestBody HolidayInput body) {
+        assertUnit(body.unitId());
         if (body.unitId() != null && !db.sql("select exists (select 1 from unit where id = :id)").param("id", body.unitId()).query(Boolean.class).single())
             throw ApiException.invalid("Escolha uma unidade que exista.");
         if (db.sql("insert into holiday (tenant_id, day, name, unit_id, yearly) values (ctx_tenant(), :day, :name, :unit, :yearly) on conflict do nothing")
@@ -96,7 +98,15 @@ public class SettingsController {
     @PreAuthorize("hasAuthority('ORG_MANAGE')")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void removeHoliday(@PathVariable UUID id) {
+        assertUnit(db.sql("select unit_id from holiday where id = :id").param("id", id).query((rs, i) -> new UUID[]{rs.getObject(1, UUID.class)}).optional().orElseThrow(ApiException::notFound)[0]);
         String name = db.sql("delete from holiday where id = :id returning name").param("id", id).query(String.class).optional().orElseThrow(ApiException::notFound);
         audit.record("HOLIDAY_REMOVED", "HOLIDAY", id, Map.of("name", name));
+    }
+
+    /** Um feriado muda prazos: quem só vê uma unidade cuida só dos dela. */
+    private static void assertUnit(UUID unit) {
+        var me = Actor.require();
+        if (!me.departmentIds().isEmpty() || !me.unitIds().isEmpty() && (unit == null || !me.unitIds().contains(unit)))
+            throw ApiException.forbidden("O seu acesso é restrito; você só pode cuidar dos feriados das suas unidades.");
     }
 }

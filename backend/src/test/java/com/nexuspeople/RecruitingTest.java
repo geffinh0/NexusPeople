@@ -86,7 +86,7 @@ class RecruitingTest extends IntegrationTest {
         var lia = candidate(c, vacancy, "Lia Dias");
         var cv = resume(c, lia);
         newUser(c, Map.of("roleId", c.role("Gestor"))).call("GET", "/api/vacancies", null).expect(403);
-        c.post("/api/roles", Map.of("name", "Seleção", "permissions", List.of("RECRUITING_MANAGE"))).expect(201);
+        c.post("/api/roles", Map.of("name", "Seleção", "permissions", List.of("RECRUITING_MANAGE", "RECRUITING_DELETE"))).expect(201);
         var recruiter = newUser(c, Map.of("roleId", c.role("Seleção"), "departmentIds", List.of(it)));
         var other = newUser(c, Map.of("roleId", c.role("Seleção"), "departmentIds", List.of(sales)));
         assertThat(recruiter.get("/api/vacancies")).hasSize(1);

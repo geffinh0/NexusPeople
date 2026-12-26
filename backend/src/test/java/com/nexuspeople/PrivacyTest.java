@@ -31,6 +31,8 @@ class PrivacyTest extends IntegrationTest {
         var rui = c.person(manual, left("Rui Reis", TODAY.minusYears(6)));
         c.person(manual, left("Recente", TODAY.minusYears(2)));
         c.person(manual, Map.of("FULL_NAME", "Ativa", "HIRED_ON", TODAY.minusYears(9)));
+        // Citada em texto livre de outra coisa, com e sem acento, e um nome parecido que não pode sumir.
+        var loose = id(c.post("/api/tasks", Map.of("title", "Cobrar LÍA  DIAS", "description", "CPF 529.982.247-25, tel. (11) 91234-5678. Falar com Lia Diasporá")).expect(201).body());
         var task = id(c.post("/api/tasks", Map.of("title", "Conferir", "description", "Ligar para Lia", "employeeId", lia)).expect(201).body());
 
         // Um exame ocupacional é guardado por 20 anos e segura o cadastro inteiro.
@@ -51,7 +53,8 @@ class PrivacyTest extends IntegrationTest {
         assertThat(after.get("anonymizedAt").isNull()).isFalse();
         assertThat(c.get("/api/people/" + lia + "/history").toString()).doesNotContain("Lia");
         assertThat(c.get("/api/tasks/" + task).toString()).doesNotContain("Lia");
-        assertThat(c.get("/api/audit").toString()).contains("PERSON_ANONYMIZED").doesNotContain("MAT-778", "Lia");
+        assertThat(c.get("/api/tasks/" + loose).toString()).contains("Cobrar •••", "Lia Diasporá").doesNotContain("529", "91234", "LÍA");
+        assertThat(c.get("/api/audit").toString()).contains("PERSON_ANONYMIZED").doesNotContain("MAT-778", "Lia D");
         assertThat(c.get("/api/people?q=Lia").get("total").asInt()).isZero();
         c.put("/api/people/" + lia + "/values", Map.of("sourceId", manual, "values", Map.of("PHONE", "1"))).expect(409);
         c.post("/api/people/" + lia + "/external-ids", Map.of("sourceId", manual, "externalId", "MAT-778")).expect(409);
@@ -70,7 +73,7 @@ class PrivacyTest extends IntegrationTest {
         UUID tenant = UUID.fromString(other.get("/api/session").get("tenantId").asString());
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> tx.executeWithoutResult(t -> {
             scope.enter(null, tenant, false);
-            db.sql("select anonymize_employee(:id)").param("id", lia).query().listOfRows();
+            db.sql("select anonymize_employees(array[:id], null)").param("id", lia).query().listOfRows();
         })).hasStackTraceContaining("prazo de guarda");
         assertThat(c.get("/api/people/" + lia).get("fullName").asString()).isEqualTo("Lia Dias");
     }

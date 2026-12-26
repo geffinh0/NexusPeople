@@ -133,11 +133,39 @@ public class PrivacyController {
         var result = row("gerado em", java.time.OffsetDateTime.now().toString(), "dados", data, "histórico", changes,
                 "matrículas", list("select s.name as fonte, x.external_id as matrícula from employee_external_id x join data_source s on s.id = x.source_id where x.employee_id = :id order by 1, 2", id),
                 "vínculos anteriores", list("select hired_on::text as admissão, terminated_on::text as desligamento from employee_period where employee_id = :id order by 1", id),
-                "documentos", list("select c.name as categoria, d.created_at::text as \"incluído em\", d.expires_on::text as validade from document d join document_category c on c.id = d.category_id where d.employee_id = :id order by d.created_at", id),
-                "processos", list("select name as processo, started_at::text as \"iniciado em\", finished_at::text as \"encerrado em\", fields::text as informações from process where employee_id = :id order by started_at", id),
-                "tarefas", list("select title as tarefa, created_at::text as \"criada em\", finished_at::text as \"concluída em\" from task where employee_id = :id order by created_at", id),
-                "candidaturas", list("select v.title as vaga, k.created_at::text as \"recebida em\", k.email, k.phone as telefone, k.origin as origem from candidate k join vacancy v on v.id = k.vacancy_id where k.employee_id = :id order by k.created_at", id));
+                "documentos", list("select c.name as categoria, d.title as título, (select string_agg(v.file_name, ', ' order by v.number) from document_version v where v.document_id = d.id) as arquivos, d.external_url as endereço, d.created_at::text as \"incluído em\", d.expires_on::text as validade from document d join document_category c on c.id = d.category_id where d.employee_id = :id order by d.created_at", id),
+                "processos", list("select name as processo, started_at::text as \"iniciado em\", finished_at::text as \"encerrado em\", fields::text as informações, (select string_agg(c.body, E'\\n' order by c.id) from process_comment c where c.process_id = process.id) as conversa from process where employee_id = :id order by started_at", id),
+                "tarefas", list("select title as tarefa, description as descrição, (select string_agg(i ->> 'text', E'\\n') from jsonb_array_elements(items) i) as \"lista de itens\", (select string_agg(v.body, E'\\n' order by v.id) from task_event v where v.task_id = task.id and v.kind in ('COMMENT', 'APPROVED', 'REJECTED') and v.body <> '') as conversa, created_at::text as \"criada em\", finished_at::text as \"concluída em\" from task where employee_id = :id order by created_at", id),
+                "candidaturas", list("select v.title as vaga, k.created_at::text as \"recebida em\", k.email, k.phone as telefone, k.origin as origem, (select string_agg(v.body, E'\\n' order by v.id) from candidate_event v where v.candidate_id = k.id and v.kind in ('COMMENT', 'STAGE')) as andamento from candidate k join vacancy v on v.id = k.vacancy_id where k.employee_id = :id order by k.created_at", id),
+                "pedidos de privacidade", list("select kind as tipo, received_on::text as \"recebido em\", description as detalhes, answer as resposta from privacy_request where employee_id = :id order by received_on", id),
+                "consultas a dados sensíveis e documentos", list("select at::text as quando, actor_name as quem, case action when 'SENSITIVE_VIEWED' then 'Viu dados sensíveis' when 'DOCUMENT_DOWNLOADED' then 'Baixou documento' else 'Gerou este relatório' end as \"o que\""
+                        + " from audit_log where entity_id = :id and action in ('SENSITIVE_VIEWED', 'DOCUMENT_DOWNLOADED', 'PERSON_EXPORTED') order by id", id));
         audit.record("PERSON_EXPORTED", "PERSON", id, Map.of());
+        return result;
+    }
+
+    record CandidateFound(UUID id, String name, String vacancy, LocalDate receivedOn) {}
+
+    /** Quem se candidatou e não foi contratado também é titular dos dados. */
+    @GetMapping("/candidates")
+    @PreAuthorize("hasAuthority('PRIVACY_MANAGE')")
+    @Transactional(readOnly = true)
+    public List<CandidateFound> candidates(@RequestParam @Size(min = 2, max = 200) String q) {
+        assertWholeCompany();
+        return db.sql("select k.id, k.name, v.title as vacancy, (k.created_at at time zone 'America/Sao_Paulo')::date as received_on from candidate k join vacancy v on v.id = k.vacancy_id where k.employee_id is null"
+                + " and (strpos(search_key(k.name), search_key(:q)) > 0 or lower(k.email) = lower(:q)) order by lower(k.name), k.created_at limit 10").param("q", q.strip()).query(CandidateFound.class).list();
+    }
+
+    @PostMapping("/candidates/{id}/export")
+    @PreAuthorize("hasAuthority('PRIVACY_MANAGE')")
+    public Map<String, Object> exportCandidate(@PathVariable UUID id) {
+        assertWholeCompany();
+        var data = list("select k.name as nome, k.email, k.phone as telefone, k.origin as origem, v.title as vaga, k.created_at::text as \"recebido em\" from candidate k join vacancy v on v.id = k.vacancy_id where k.id = :id", id);
+        if (data.isEmpty()) throw ApiException.notFound();
+        var result = row("gerado em", java.time.OffsetDateTime.now().toString(), "dados", data,
+                "andamento", list("select e.created_at::text as quando, case e.kind when 'CREATED' then 'Candidato adicionado' when 'STAGE' then 'Passou para ' || e.body else e.body end as registro from candidate_event e where e.candidate_id = :id order by e.id", id),
+                "documentos", list("select c.name as categoria, d.title as título, (select string_agg(v.file_name, ', ' order by v.number) from document_version v where v.document_id = d.id) as arquivos, d.created_at::text as \"incluído em\" from document d join document_category c on c.id = d.category_id where d.candidate_id = :id order by d.created_at", id));
+        audit.record("CANDIDATE_EXPORTED", "CANDIDATE", id, Map.of());
         return result;
     }
 
@@ -183,6 +211,8 @@ public class PrivacyController {
         var ids = body.ids().stream().distinct().sorted().toList();
         if (db.sql("select count(*) from employee_retention where employee_id = any(:ids) and expires_on <= brazil_today()").param("ids", ids.toArray(UUID[]::new)).query(Long.class).single() != ids.size())
             throw ApiException.conflict("Alguém desta lista ainda está no prazo de guarda. Atualize a página e confira.");
+        if (db.sql("select exists (select 1 from privacy_request where employee_id = any(:ids) and status = 'OPEN')").param("ids", ids.toArray(UUID[]::new)).query(Boolean.class).single())
+            throw ApiException.conflict("Há um pedido de titular em aberto de alguém desta lista. Responda ao pedido antes: depois não haverá mais o que entregar.");
         hub.anonymize(ids);
         for (var id : ids) audit.record("PERSON_ANONYMIZED", "PERSON", id, Map.of());
     }

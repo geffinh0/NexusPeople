@@ -48,7 +48,8 @@ public class ReportController {
         UNIT("Unidade", "u.name", true), DEPARTMENT("Departamento", "d.name", true), POSITION("Cargo", "p.name", true), COST_CENTER("Centro de custo", "cc.name", true),
         EMAIL("E-mail corporativo", claim("EMAIL"), false), WORK_SCHEDULE("Jornada", claim("WORK_SCHEDULE"), true),
         PHONE("Telefone", claim("PHONE"), false), MANAGER("Gestor direto", claim("MANAGER"), true),
-        TRIAL_ENDS_ON("Fim da experiência", date("TRIAL_ENDS_ON"), false), VACATION_LIMIT("Limite para tirar férias", date("VACATION_LIMIT"), false),
+        TRIAL_FIRST_ENDS_ON("Fim do 1º período de experiência", deadline("TRIAL_FIRST_ENDS_ON"), false),
+        TRIAL_ENDS_ON("Fim da experiência", deadline("TRIAL_ENDS_ON"), false), VACATION_LIMIT("Limite para tirar férias", deadline("VACATION_LIMIT"), false),
         VACATION_STARTS_ON("Início das férias marcadas", date("VACATION_STARTS_ON"), false), MEDICAL_EXAM_DUE("Vencimento do exame periódico", date("MEDICAL_EXAM_DUE"), false),
         LEAVE_ENDS_ON("Retorno previsto do afastamento", date("LEAVE_ENDS_ON"), false), TERMINATION_REASON("Motivo do desligamento", claim("TERMINATION_REASON"), true),
         TRANSPORT_VOUCHER("Vale-transporte", claim("TRANSPORT_VOUCHER"), true), MEAL_VOUCHER("Vale-refeição ou alimentação", claim("MEAL_VOUCHER"), true),
@@ -62,6 +63,12 @@ public class ReportController {
         Column(String label, String sql, boolean groupable) { this.label = label; this.sql = sql; this.groupable = groupable; }
 
         private static String claim(String field) { return "(select c.value from employee_claim c where c.employee_id = e.id and c.field = '" + field + "' and c.selected)"; }
+        /** A data informada ou, na falta dela, a que a empresa calcula. */
+        private static String deadline(String field) { return "coalesce(" + date(field) + ", (select k.value from employee_calculated k where k.employee_id = e.id and k.field = '" + field + "'))"; }
+        /** Uma data calculada nunca aparece como se uma fonte a tivesse informado: a coluna leva outra ao lado que diz de onde ela veio. */
+        String origin() {
+            return sql.contains("employee_calculated") ? "case when " + date(name()) + " is not null then 'Informada' when " + sql + " is not null then 'Calculada pela admissão' end" : null;
+        }
         private static String date(String field) { return "(select c.value::date from employee_claim c where c.employee_id = e.id and c.field = '" + field + "' and c.selected)"; }
     }
 
@@ -129,19 +136,25 @@ public class ReportController {
         String from = """
                  from employee e left join department d on d.id = e.department_id left join unit u on u.id = e.unit_id
                 left join job_position p on p.id = e.job_position_id left join cost_center cc on cc.id = e.cost_center_id""" + filter.where();
-        String selected = columns.stream().map(c -> c.sql).collect(Collectors.joining(", "));
-        String positions = IntStream.rangeClosed(1, columns.size()).mapToObj(String::valueOf).collect(Collectors.joining(", "));
+        var headers = new ArrayList<String>();
+        var parts = new ArrayList<String>();
+        for (var c : columns) {
+            headers.add(c.label);
+            parts.add(c.sql);
+            if (c.origin() != null) { headers.add("Origem: " + c.label.toLowerCase()); parts.add(c.origin()); }
+        }
+        String selected = parts.stream().collect(Collectors.joining(", "));
+        String positions = IntStream.rangeClosed(1, parts.size()).mapToObj(String::valueOf).collect(Collectors.joining(", "));
         String sql = grouped ? "select " + selected + ", count(*)" + from + " group by " + positions
                 : "select " + selected + from;
         long total = db.sql(grouped ? "select count(*) from (" + sql + ") x" : "select count(*)" + from).params(filter.params()).query(Long.class).single();
         var rows = db.sql(sql + (grouped ? " order by count(*) desc, " + positions : " order by lower(e.full_name), e.id") + " limit " + limit).params(filter.params())
                 .query((rs, i) -> {
                     var row = new ArrayList<Object>();
-                    for (int c = 1; c <= columns.size(); c++) row.add(rs.getObject(c) instanceof java.sql.Date date ? date.toLocalDate() : rs.getObject(c));
-                    if (grouped) row.add(rs.getLong(columns.size() + 1));
+                    for (int c = 1; c <= parts.size(); c++) row.add(rs.getObject(c) instanceof java.sql.Date date ? date.toLocalDate() : rs.getObject(c));
+                    if (grouped) row.add(rs.getLong(parts.size() + 1));
                     return (List<Object>) row;
                 }).list();
-        var headers = new ArrayList<>(columns.stream().map(c -> c.label).toList());
         if (grouped) headers.add("Colaboradores");
         return new Result(headers, rows, total);
     }

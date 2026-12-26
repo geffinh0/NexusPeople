@@ -430,8 +430,44 @@ public class EmployeeHub {
     /** Apaga em definitivo o que identifica as pessoas cujo prazo de guarda terminou. As regras estão na função do banco. */
     public void anonymize(List<UUID> employees) {
         lock(employees);
-        for (var id : employees) db.sql("select anonymize_employee(:id)").param("id", id).query().listOfRows();
+        String pattern = String.join("|", employees.stream().flatMap(id -> traces(id).stream()).distinct().toList());
+        db.sql("select anonymize_employees(:ids, :pattern)").param("ids", employees.toArray(UUID[]::new)).param("pattern", pattern.isEmpty() ? null : pattern).query().listOfRows();
     }
+
+    /** Expressões que acham a pessoa nos textos livres: nome completo, CPF, telefone e e-mail, com ou sem acento e pontuação. */
+    private List<String> traces(UUID id) {
+        var found = new ArrayList<String>();
+        db.sql("select field, value from employee_claim where employee_id = :id and field in ('FULL_NAME', 'CPF', 'PHONE', 'EMAIL')"
+                + " union select field, value from employee_change where employee_id = :id and value is not null and field in ('FULL_NAME', 'CPF', 'PHONE', 'EMAIL')"
+                + " union select 'FULL_NAME', name from candidate where employee_id = :id union select 'EMAIL', email from candidate where employee_id = :id and email is not null"
+                + " union select 'PHONE', phone from candidate where employee_id = :id and phone is not null").param("id", id).query(rs -> {
+            var field = EmployeeField.valueOf(rs.getString(1));
+            String value = open(id, field, rs.getString(2));
+            if (field == EmployeeField.FULL_NAME) name(id, value).ifPresent(found::add);
+            else if (field == EmployeeField.EMAIL) found.add("(?<![[:alnum:]._%+-])" + escape(value) + "(?![[:alnum:]])");
+            else {
+                String digits = value.replaceAll("\\D", "");
+                // Poucos números apareceriam por acaso em outros textos.
+                if (digits.length() >= 10) found.add("(?<!\\d)" + String.join("[ .()/-]{0,3}", digits.split("")) + "(?!\\d)");
+            }
+        });
+        return found;
+    }
+
+    /** Nome de uma palavra só ou igual ao de outra pessoa do cadastro não identifica ninguém, e apagá-lo tiraria texto de quem não devia. */
+    private java.util.Optional<String> name(UUID id, String value) {
+        String key = EmployeeField.plain(value).strip().replaceAll("\\s+", " ");
+        if (!key.contains(" ") || db.sql("select exists (select 1 from employee where id <> :id and anonymized_at is null and search_key(full_name) = :name)")
+                .param("id", id).param("name", key).query(Boolean.class).single()) return java.util.Optional.empty();
+        var pattern = new StringBuilder("(?<![[:alnum:]])");
+        for (char c : key.toCharArray()) pattern.append(switch (c) {
+            case ' ' -> "\\s+"; case 'a' -> "[aáàâãä]"; case 'e' -> "[eéèêë]"; case 'i' -> "[iíìîï]"; case 'o' -> "[oóòôõö]"; case 'u' -> "[uúùûü]"; case 'c' -> "[cç]"; case 'n' -> "[nñ]";
+            default -> escape(String.valueOf(c));
+        });
+        return java.util.Optional.of(pattern.append("(?![[:alnum:]])").toString());
+    }
+
+    private static String escape(String text) { return text.replaceAll("([^\\p{L}\\p{N}\\s])", "\\\\$1"); }
 
     private void lock(List<UUID> employees) {
         if (employees.isEmpty()) return;

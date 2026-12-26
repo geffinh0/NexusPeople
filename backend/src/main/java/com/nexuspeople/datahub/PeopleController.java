@@ -38,9 +38,9 @@ public class PeopleController {
     /** @param sameName a pessoa confirmou que é alguém diferente de quem já tem este nome */
     public record NewPerson(@NotNull UUID sourceId, @Size(max = 100) String externalId, @NotNull Map<EmployeeField, String> values, boolean sameName) {}
     /** @param effectiveOn desde quando vale uma mudança de lotação; nulo = hoje */
-    record Values(@NotNull UUID sourceId, @NotEmpty Map<EmployeeField, String> values, LocalDate effectiveOn) {}
+    public record Values(@NotNull UUID sourceId, @NotEmpty Map<EmployeeField, String> values, LocalDate effectiveOn) {}
     /** @param kept campos em que o valor que vale continua sendo o de outra fonte */
-    record Saved(List<String> kept) {}
+    public record Saved(List<String> kept) {}
     record Other(@NotNull UUID otherId) {}
     record Period(LocalDate hiredOn, LocalDate terminatedOn) {}
     record Placement(LocalDate startsOn, String department, String unit, String position, String costCenter) {}

@@ -164,7 +164,7 @@ class AssistantTools {
 
     private Object tasks(JsonNode in, Trace trace) {
         var q = read(in, TaskQuery.class);
-        JsonNode page = json.valueToTree(tasks.list(q.everyone() ? "all" : "mine", "open", q.overdue(), null, null, q.dueFrom(), q.dueTo(), 0));
+        JsonNode page = json.valueToTree(tasks.list(q.everyone() ? "all" : "mine", "open", q.overdue(), false, null, null, q.dueFrom(), q.dueTo(), 0));
         trace.link(q.overdue() ? "Ver tarefas atrasadas" : "Ver tarefas", "/tarefas?scope=" + (q.everyone() ? "all" : "mine") + (q.overdue() ? "&overdue=true" : ""));
         // O nome do colaborador fica de fora.
         return Map.of("total", page.get("total"), "items", pick(page.get("items"), MAX_ITEMS, "title", "status", "priority", "dueOn", "overdue", "approval", "blocked", "assignee", "process"));

@@ -61,8 +61,10 @@ public class AnalyticsController {
     /** @param undated pessoas que ficam fora da conta por falta de data de admissão ou de desligamento */
     record Analytics(Movement total, List<Movement> months, Map<Dimension, List<Group>> groups, long undated) {}
     record Cost(UUID id, String name, long people, BigDecimal total) {}
-    /** @param total nulo quando o recorte tem tão pouca gente que o total diria o salário de alguém */
-    record Payroll(BigDecimal total, long people, long withoutSalary, List<Cost> departments) {}
+    /** Por que o total não aparece: grupo pequeno, somado a outros na lista por departamento, ou recorte por unidade. */
+    enum Hidden { SMALL, UNIT }
+    /** @param total nulo quando revelaria o salário de alguém, sozinho ou pela diferença com outro número já mostrado */
+    record Payroll(BigDecimal total, long people, long withoutSalary, List<Cost> departments, Hidden hidden) {}
     static final int MINIMUM_GROUP = 3;
 
     private final JdbcClient db;
@@ -105,26 +107,39 @@ public class AnalyticsController {
     }
 
     /**
-     * Soma dos salários de quem está no quadro hoje. Só totais saem daqui: um grupo com menos de {@link #MINIMUM_GROUP}
-     * pessoas nunca aparece sozinho, porque o total dele revelaria o salário de alguém sem deixar registro.
+     * Soma dos salários de quem está no quadro hoje. Só totais saem daqui, e sempre os mesmos: o da empresa e o de cada
+     * departamento da lista protegida. Combinar filtros permitiria chegar, por subtração, ao salário de uma pessoa, sem registro
+     * da consulta; por isso o recorte por unidade não existe e o de um departamento só repete o que a lista já mostra.
      */
     @GetMapping("/payroll")
     @PreAuthorize("hasAuthority('PEOPLE_VIEW') and hasAuthority('PAYROLL_TOTALS')")
     public Payroll payroll(@RequestParam(required = false) UUID department, @RequestParam(required = false) UUID unit) {
-        var filter = PeopleFilter.of(department, unit);
-        var totals = new LinkedHashMap<UUID, Cost>();
-        var missing = new long[1];
+        if (unit != null) return new Payroll(null, 0, 0, List.of(), Hidden.UNIT);
+        var filter = PeopleFilter.of(null, null);
+        var salaries = new ArrayList<Salary>();
         db.sql("select e.id, e.department_id, d.name, c.value from employee e left join department d on d.id = e.department_id"
                 + " left join employee_claim c on c.employee_id = e.id and c.field = 'SALARY' and c.selected" + filter.where()
                 + " and " + PeopleFilter.PRESENT).params(filter.params()).query(rs -> {
-            if (rs.getString("value") == null) { missing[0]++; return; }
-            var salary = new BigDecimal(hub.open(rs.getObject("id", UUID.class), EmployeeField.SALARY, rs.getString("value")));
-            var row = new Cost(rs.getObject("department_id", UUID.class), rs.getString("name"), 1, salary);
-            totals.merge(row.id(), row, (a, b) -> new Cost(a.id(), a.name(), a.people() + 1, a.total().add(b.total())));
+            salaries.add(new Salary(rs.getObject("department_id", UUID.class), rs.getString("name"),
+                    rs.getString("value") == null ? null : new BigDecimal(hub.open(rs.getObject("id", UUID.class), EmployeeField.SALARY, rs.getString("value")))));
         });
-        long people = totals.values().stream().mapToLong(Cost::people).sum();
-        if (people < MINIMUM_GROUP) return new Payroll(null, people, missing[0], List.of());
-        return new Payroll(totals.values().stream().map(Cost::total).reduce(BigDecimal.ZERO, BigDecimal::add), people, missing[0], protect(totals.values()));
+        var all = sum(salaries);
+        if (department == null) return all;
+        long missing = salaries.stream().filter(s -> department.equals(s.department()) && s.value() == null).count();
+        return all.departments().stream().filter(c -> department.equals(c.id())).findFirst().map(c -> new Payroll(c.total(), c.people(), missing, List.of(c), null))
+                .orElseGet(() -> new Payroll(null, salaries.stream().filter(s -> department.equals(s.department()) && s.value() != null).count(), missing, List.of(), Hidden.SMALL));
+    }
+
+    /** @param value nulo quando nenhuma fonte informou */
+    record Salary(UUID department, String name, BigDecimal value) {}
+
+    static Payroll sum(Collection<Salary> salaries) {
+        var totals = new LinkedHashMap<UUID, Cost>();
+        for (var s : salaries) if (s.value() != null)
+            totals.merge(s.department(), new Cost(s.department(), s.name(), 1, s.value()), (a, b) -> new Cost(a.id(), a.name(), a.people() + 1, a.total().add(b.total())));
+        long people = totals.values().stream().mapToLong(Cost::people).sum(), missing = salaries.size() - people;
+        if (people < MINIMUM_GROUP) return new Payroll(null, people, missing, List.of(), Hidden.SMALL);
+        return new Payroll(totals.values().stream().map(Cost::total).reduce(BigDecimal.ZERO, BigDecimal::add), people, missing, protect(totals.values()), null);
     }
 
     /** Junta os grupos pequenos e, se ainda assim forem poucos, também o menor dos demais: pela diferença daria para descobrir. */

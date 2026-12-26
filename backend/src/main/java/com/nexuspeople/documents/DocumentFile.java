@@ -10,7 +10,8 @@ import java.util.Locale;
 /** Confere um arquivo pelo conteúdo, não pelo que o navegador diz que ele é. */
 record DocumentFile(String name, byte[] content) {
     static DocumentFile of(MultipartFile file) {
-        if (file == null || file.isEmpty()) throw ApiException.invalid("Escolha um arquivo.");
+        if (file == null) throw ApiException.invalid("Escolha um arquivo.");
+        if (file.isEmpty()) throw ApiException.invalid("O arquivo está vazio. Abra-o para conferir e envie de novo.");
         byte[] content;
         try {
             content = file.getBytes();
@@ -18,7 +19,9 @@ record DocumentFile(String name, byte[] content) {
             throw ApiException.invalid("Não foi possível ler o arquivo. Envie de novo.");
         }
         String extension = extension(content, clean(file.getOriginalFilename()));
-        if (extension == null) throw ApiException.invalid("Envie PDF, JPG, PNG, DOCX ou XLSX, sem macros.");
+        if (extension == null) throw ApiException.invalid(clean(file.getOriginalFilename()).toLowerCase(Locale.ROOT).matches(".*\\.(pdf|jpe?g|png|docx|xlsx)")
+                ? "O conteúdo do arquivo não corresponde ao tipo dele, ou tem macros. Abra-o para conferir e salve de novo como PDF, JPG, PNG, DOCX ou XLSX."
+                : "Envie PDF, JPG, PNG, DOCX ou XLSX, sem macros.");
         String name = clean(file.getOriginalFilename()).replaceFirst("\\.[A-Za-z0-9]{1,5}$", "");
         return new DocumentFile((name.isBlank() ? "documento" : name.substring(0, Math.min(name.length(), 120)).strip()) + "." + extension, content);
     }

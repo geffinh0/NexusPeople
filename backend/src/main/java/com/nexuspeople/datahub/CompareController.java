@@ -31,7 +31,7 @@ public class CompareController {
         params.put("b", b);
         params.put("max", MAX);
         String differs = " from employee e join employee_claim x on x.employee_id = e.id and x.source_id = :a join employee_claim y on y.employee_id = e.id"
-                + " and y.source_id = :b and y.field = x.field and y.compare_key <> x.compare_key where " + PeopleFilter.PRESENT + PeopleFilter.scope();
+                + " and y.source_id = :b and y.field = x.field and y.compare_key <> x.compare_key where " + PEOPLE + PeopleFilter.scope();
         String name = "(select name from (select id, name from unit union all select id, name from department union all select id, name from job_position union all select id, name from cost_center) r where r.id::text = %s.value)";
         var differences = db.sql("select e.id, e.full_name, x.field, coalesce(" + name.formatted("x") + ", x.value) as a, coalesce(" + name.formatted("y") + ", y.value) as b"
                 + differs + " order by lower(e.full_name), x.field limit :max").params(params).query((rs, i) -> {
@@ -44,15 +44,19 @@ public class CompareController {
                 db.sql("select count(*)" + differs).params(params).query(Long.class).single());
     }
 
-    private static String in(String source) { return "exists (select 1 from employee_claim c where c.employee_id = e.id and c.source_id = :" + source + ")"; }
+    /** Quem está ou vai entrar no quadro: a admissão prevista também precisa bater entre as fontes. */
+    private static final String PEOPLE = PeopleFilter.SITUATION + " in ('ACTIVE', 'ON_LEAVE', 'UPCOMING')";
+
+    /** Quem deixou de vir no último arquivo da fonte não está mais nela, mesmo que o dado antigo continue guardado. */
+    private static String in(String source) { return "(not exists (select 1 from source_absence s where s.employee_id = e.id and s.source_id = :" + source + ") and exists (select 1 from employee_claim c where c.employee_id = e.id and c.source_id = :" + source + "))"; }
 
     private long count(String condition, java.util.Map<String, Object> params) {
-        return db.sql("select count(*) from employee e where " + PeopleFilter.PRESENT + PeopleFilter.scope() + " and " + condition).params(params).query(Long.class).single();
+        return db.sql("select count(*) from employee e where " + PEOPLE + PeopleFilter.scope() + " and " + condition).params(params).query(Long.class).single();
     }
 
     private List<Person> people(String inside, String outside, java.util.Map<String, Object> params) {
         return db.sql("select e.id, e.full_name, d.name as department, " + PeopleFilter.SITUATION + " as status from employee e left join department d on d.id = e.department_id where "
-                + PeopleFilter.PRESENT + PeopleFilter.scope() + " and " + in(inside) + " and not " + in(outside) + " order by lower(e.full_name) limit :max")
+                + PEOPLE + PeopleFilter.scope() + " and " + in(inside) + " and not " + in(outside) + " order by lower(e.full_name) limit :max")
                 .params(params).query(Person.class).list();
     }
 }

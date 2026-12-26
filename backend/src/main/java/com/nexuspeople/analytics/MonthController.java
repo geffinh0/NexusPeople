@@ -2,6 +2,8 @@ package com.nexuspeople.analytics;
 
 import com.nexuspeople.access.Actor;
 import com.nexuspeople.access.Permission;
+import com.nexuspeople.datahub.EmployeeField;
+import com.nexuspeople.datahub.EmployeeHub;
 import com.nexuspeople.shared.ApiException;
 import com.nexuspeople.shared.Audit;
 import com.nexuspeople.shared.Vault;
@@ -13,8 +15,10 @@ import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.YearMonth;
 import java.time.ZoneId;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -38,17 +42,20 @@ public class MonthController {
     record Close(@NotNull YearMonth month) {}
     /** @param payroll nulo para quem não pode ver custos ou quando o mês foi fechado por alguém sem esse acesso */
     record Month(LocalDate month, long headcount, long hires, long terminations, Payroll payroll, String closedBy, OffsetDateTime closedAt) {}
-    record Payroll(BigDecimal total, long people, long withoutSalary, List<AnalyticsController.Cost> departments) {}
+    /** @param estimated de quantas pessoas o salário daquele mês não era conhecido e foi usado o primeiro informado depois; nulo nos fechamentos antigos, feitos com os salários do dia */
+    record Payroll(BigDecimal total, long people, long withoutSalary, List<AnalyticsController.Cost> departments, Long estimated) {}
 
     private final JdbcClient db;
     private final AnalyticsController analytics;
+    private final EmployeeHub hub;
     private final Vault vault;
     private final Audit audit;
     private final ObjectMapper json;
 
-    MonthController(JdbcClient db, AnalyticsController analytics, Vault vault, Audit audit, ObjectMapper json) {
+    MonthController(JdbcClient db, AnalyticsController analytics, EmployeeHub hub, Vault vault, Audit audit, ObjectMapper json) {
         this.db = db;
         this.analytics = analytics;
+        this.hub = hub;
         this.vault = vault;
         this.audit = audit;
         this.json = json;
@@ -71,7 +78,7 @@ public class MonthController {
                 }).list();
     }
 
-    /** Fechar de novo substitui o retrato. Os salários são os de agora, então só o mês atual e o anterior podem ser fechados. */
+    /** Fechar de novo substitui o retrato. Os salários são os da competência, então uma correção na folha do mês entra ao fechar outra vez. */
     @PostMapping
     @PreAuthorize("hasAuthority('PEOPLE_VIEW') and hasAuthority('PAYROLL_TOTALS')")
     @ResponseStatus(HttpStatus.NO_CONTENT)
@@ -80,7 +87,7 @@ public class MonthController {
         var now = YearMonth.now(ZoneId.of("America/Sao_Paulo"));
         if (body.month().isAfter(now) || body.month().isBefore(now.minusMonths(1))) throw ApiException.invalid("Só é possível fechar o mês atual ou o anterior.");
         var total = analytics.analytics(body.month(), body.month(), null, null).total();
-        var costs = analytics.payroll(null, null);
+        var costs = payroll(body.month(), now);
         var month = body.month().atDay(1);
         db.sql("""
                 insert into month_closing (tenant_id, month, headcount, hires, terminations, payroll, closed_by)
@@ -88,8 +95,40 @@ public class MonthController {
                 on conflict (tenant_id, month) do update set headcount = excluded.headcount, hires = excluded.hires, terminations = excluded.terminations,
                     payroll = excluded.payroll, closed_by = excluded.closed_by, closed_at = now()""")
                 .param("month", month).param("headcount", total.closing()).param("hires", total.hires()).param("terminations", total.terminations())
-                .param("payroll", vault.encrypt(json.writeValueAsBytes(new Payroll(costs.total(), costs.people(), costs.withoutSalary(), costs.departments())), context(month))).update();
+                .param("payroll", vault.encrypt(json.writeValueAsBytes(costs), context(month))).update();
         audit.record("MONTH_CLOSED", "MONTH", null, Map.of("month", body.month().toString()));
+    }
+
+    /**
+     * Quem estava no quadro no fim do mês, no departamento de então e com o salário que valia: o último informado até aquele mês.
+     * Um valor que veio de uma folha importada vale desde a competência dela, não desde o dia da importação.
+     */
+    private Payroll payroll(YearMonth month, YearMonth now) {
+        var today = LocalDate.now(ZoneId.of("America/Sao_Paulo"));
+        var people = new LinkedHashMap<UUID, AnalyticsController.Salary>();
+        db.sql("""
+                select distinct on (s.employee_id) s.employee_id, s.department_id, d.name from employee_slice s left join department d on d.id = s.department_id
+                where s.hired_on <= :last and (s.terminated_on is null or s.terminated_on > :last) and s.starts_on <= :last and s.until > :last order by s.employee_id, s.hired_on desc""")
+                .param("last", month.equals(now) ? today : month.atEndOfMonth()).query(rs -> {
+            people.put(rs.getObject(1, UUID.class), new AnalyticsController.Salary(rs.getObject(2, UUID.class), rs.getString(3), null));
+        });
+        var estimated = new long[1];
+        // Antes de tudo o último valor até o mês; na falta dele, o primeiro depois; por fim, o que está no cadastro.
+        db.sql("""
+                select distinct on (employee_id) employee_id, value, month > :month as later from (
+                  select h.employee_id, h.value, h.id, coalesce(i.reference_month, date_trunc('month', h.at at time zone 'America/Sao_Paulo')::date) as month
+                  from employee_change h left join import_run i on i.id = h.import_id where h.field = 'SALARY' and h.applied and h.employee_id = any(:people)
+                  union all select c.employee_id, c.value, 0, 'infinity' from employee_claim c where c.field = 'SALARY' and c.selected and c.employee_id = any(:people)) x
+                order by employee_id, month > :month, case when month <= :month then month end desc, case when month <= :month then id end desc, month, id""")
+                .param("month", month.atDay(1)).param("people", people.keySet().toArray(UUID[]::new)).query(rs -> {
+            if (rs.getString("value") == null) return; // retirado da fonte: naquele mês não havia salário informado
+            UUID id = rs.getObject("employee_id", UUID.class);
+            if (rs.getBoolean("later")) estimated[0]++;
+            var value = new BigDecimal(hub.open(id, EmployeeField.SALARY, rs.getString("value")));
+            people.computeIfPresent(id, (k, s) -> new AnalyticsController.Salary(s.department(), s.name(), value));
+        });
+        var sum = AnalyticsController.sum(people.values());
+        return new Payroll(sum.total(), sum.people(), sum.withoutSalary(), sum.departments(), estimated[0]);
     }
 
     private static String context(LocalDate month) { return Actor.require().tenantId() + "|" + month + "|month"; }

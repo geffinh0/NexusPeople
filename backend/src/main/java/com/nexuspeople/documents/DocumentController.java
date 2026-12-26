@@ -53,7 +53,8 @@ public class DocumentController {
     record Page(List<Row> items, long total) {}
     record Version(int number, String fileName, long size, String author, OffsetDateTime uploadedAt) {}
     record Missing(UUID employeeId, String employee, String department, UUID categoryId, String category) {}
-    record MissingPage(List<Missing> items, long total) {}
+    /** @param hidden categorias obrigatórias restritas que quem consulta não pode acompanhar */
+    record MissingPage(List<Missing> items, long total, long hidden) {}
     record Summary(long expired, long expiring, long missing) {}
     record Edit(@NotNull(message = "Escolha a categoria.") UUID categoryId, @Size(max = 200) String title, LocalDate expiresOn, @Size(max = 1000) String externalUrl) {}
     record Created(UUID id) {}
@@ -88,10 +89,12 @@ public class DocumentController {
         return "(" + category + " and (" + person + " or " + process + " or " + candidate + "))";
     }
 
-    /** Quem gerencia documentos altera os que vê; quem enviou altera os seus enquanto o processo está aberto. */
+    private static boolean attaches() { return Actor.require().can(Permission.DOCUMENTS_ATTACH) || Actor.require().can(Permission.DOCUMENTS_MANAGE); }
+
+    /** Quem gerencia documentos altera os que vê; quem anexa, os que enviou; e quem só participa de um processo, os seus enquanto ele está aberto. */
     private static String editable() {
         return Actor.require().can(Permission.DOCUMENTS_MANAGE) ? "true"
-                : "(d.created_by = ctx_user() and exists (select 1 from process o where o.id = d.process_id and o.status = 'OPEN')"
+                : "(" + (attaches() ? "d.created_by = ctx_user() or " : "") + "d.created_by = ctx_user() and exists (select 1 from process o where o.id = d.process_id and o.status = 'OPEN')"
                 + (Actor.require().can(Permission.RECRUITING_MANAGE) ? " or d.candidate_id is not null and d.employee_id is null)" : ")");
     }
 
@@ -102,7 +105,7 @@ public class DocumentController {
 
     private Target toEdit(UUID id) {
         var target = target(id);
-        if (!target.canEdit()) throw ApiException.forbidden("Só quem gerencia documentos pode alterar este.");
+        if (!target.canEdit()) throw ApiException.forbidden("Só quem enviou ou gerencia documentos pode alterar este.");
         return target;
     }
 
@@ -112,7 +115,7 @@ public class DocumentController {
     @PreAuthorize("hasAnyAuthority('DOCUMENTS_VIEW', 'TASKS_USE', 'RECRUITING_MANAGE')")
     @Transactional(readOnly = true)
     public Page list(@RequestParam(required = false) UUID employee, @RequestParam(required = false) UUID process, @RequestParam(required = false) UUID candidate,
-                     @RequestParam(required = false) UUID category,
+                     @RequestParam(required = false) UUID category, @RequestParam(required = false) UUID department, @RequestParam(required = false) UUID unit,
                      @RequestParam(defaultValue = "all") String state, @RequestParam(defaultValue = "30") int days, @RequestParam(defaultValue = "0") int page) {
         var where = new StringBuilder(" where ").append(visible());
         var params = PeopleFilter.scopeParams();
@@ -121,6 +124,11 @@ public class DocumentController {
         if (candidate != null) { where.append(" and d.candidate_id = :candidate"); params.put("candidate", candidate); }
         else where.append(" and (d.employee_id is not null or d.process_id is not null)"); // currículos ficam na página do candidato
         if (category != null) { where.append(" and d.category_id = :category"); params.put("category", category); }
+        if (department != null || unit != null) {
+            where.append(" and exists (select 1 from employee e where e.id = d.employee_id").append(PeopleFilter.of(department, unit).place("e")).append(")");
+            params.put("department", department);
+            params.put("unit", unit);
+        }
         if (state.equals("expired")) where.append(" and ").append(CURRENT).append(" and d.expires_on < brazil_today()");
         if (state.equals("expiring")) {
             where.append(" and ").append(CURRENT).append(" and d.expires_on between brazil_today() and brazil_today() + :days");
@@ -139,8 +147,8 @@ public class DocumentController {
         return new Page(items, total);
     }
 
-    /** O vencimento só importa para quem está ou vai entrar no quadro. */
-    private static final String CURRENT = "not exists (select 1 from employee x where x.id = d.employee_id and employee_situation(x.status, x.hired_on, x.terminated_on, brazil_today()) in ('TERMINATED', 'WITHDRAWN'))";
+    /** O vencimento só importa para quem está ou vai entrar no quadro, e enquanto não houver outro mais novo no lugar. */
+    private static final String CURRENT = "not document_renewed(d) and not exists (select 1 from employee x where x.id = d.employee_id and employee_situation(x.status, x.hired_on, x.terminated_on, brazil_today()) in ('TERMINATED', 'WITHDRAWN'))";
 
     @GetMapping("/api/documents/{id}/versions")
     @PreAuthorize("hasAnyAuthority('DOCUMENTS_VIEW', 'TASKS_USE', 'RECRUITING_MANAGE')")
@@ -162,7 +170,8 @@ public class DocumentController {
         long total = db.sql("select count(*)" + sql).params(filter.params()).param("category", category).query(Long.class).single();
         return new MissingPage(db.sql("select e.id as employee_id, e.full_name as employee, dp.name as department, c.id as category_id, c.name as category" + sql
                 + " order by lower(e.full_name), e.id, lower(c.name) limit " + PAGE_SIZE + " offset :offset").params(filter.params()).param("category", category)
-                .param("offset", (long) Math.max(page, 0) * PAGE_SIZE).query(Missing.class).list(), total);
+                .param("offset", (long) Math.max(page, 0) * PAGE_SIZE).query(Missing.class).list(), total,
+                Actor.require().can(Permission.DOCUMENTS_RESTRICTED) ? 0 : db.sql("select count(*) from document_category where required and active and restricted").query(Long.class).single());
     }
 
     private static String missingFrom() {
@@ -174,18 +183,19 @@ public class DocumentController {
     @GetMapping("/api/documents/summary")
     @PreAuthorize("hasAuthority('DOCUMENTS_VIEW') and hasAuthority('PEOPLE_VIEW')")
     @Transactional(readOnly = true)
-    public Summary summary() {
-        var filter = PeopleFilter.of("PRESENT", null, null);
+    public Summary summary(@RequestParam(required = false) UUID department, @RequestParam(required = false) UUID unit) {
+        var filter = PeopleFilter.of("PRESENT", department, unit);
         return db.sql("select count(*) filter (where d.expires_on < brazil_today()) as expired, count(*) filter (where d.expires_on >= brazil_today()) as expiring,"
                 + " (select count(*)" + missingFrom() + filter.where() + MISSING + ") as missing"
-                + " from document d join document_category c on c.id = d.category_id where d.expires_on <= brazil_today() + 30 and " + CURRENT + " and " + visible())
+                + " from document d join document_category c on c.id = d.category_id where d.expires_on <= brazil_today() + 30 and " + CURRENT + " and " + visible()
+                + (department == null && unit == null ? "" : " and exists (select 1 from employee e where e.id = d.employee_id" + filter.place("e") + ")"))
                 .params(filter.params()).query(Summary.class).single();
     }
 
     ////////////////////////////////////////////////////////////// envio e alteração
 
     @PostMapping("/api/documents")
-    @PreAuthorize("hasAnyAuthority('DOCUMENTS_MANAGE', 'TASKS_USE', 'RECRUITING_MANAGE')")
+    @PreAuthorize("hasAnyAuthority('DOCUMENTS_ATTACH', 'DOCUMENTS_MANAGE', 'TASKS_USE', 'RECRUITING_MANAGE')")
     @ResponseStatus(HttpStatus.CREATED)
     public Created create(@RequestParam(required = false) MultipartFile file, @RequestParam(required = false) UUID employeeId, @RequestParam(required = false) UUID processId, @RequestParam(required = false) UUID candidateId,
                           @RequestParam UUID categoryId, @RequestParam(required = false) String title, @RequestParam(required = false) LocalDate expiresOn,
@@ -207,7 +217,7 @@ public class DocumentController {
             if (employee.isEmpty()) throw ApiException.notFound();
             employeeId = employee.getFirst()[0];
         } else {
-            if (!me.can(Permission.DOCUMENTS_MANAGE) || !me.can(Permission.PEOPLE_VIEW)) throw ApiException.forbidden("Só quem gerencia documentos pode anexar ao cadastro.");
+            if (!attaches() || !me.can(Permission.PEOPLE_VIEW)) throw ApiException.forbidden("O seu perfil não anexa documentos ao cadastro.");
             if (db.sql("select 1 from employee e where e.id = :id" + PeopleFilter.scope()).params(PeopleFilter.scopeParams()).param("id", employeeId).query(Integer.class).optional().isEmpty())
                 throw ApiException.notFound();
         }
@@ -226,7 +236,7 @@ public class DocumentController {
     }
 
     @PostMapping("/api/documents/{id}/versions")
-    @PreAuthorize("hasAnyAuthority('DOCUMENTS_MANAGE', 'TASKS_USE', 'RECRUITING_MANAGE')")
+    @PreAuthorize("hasAnyAuthority('DOCUMENTS_ATTACH', 'DOCUMENTS_MANAGE', 'TASKS_USE', 'RECRUITING_MANAGE')")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void addVersion(@PathVariable UUID id, @RequestParam MultipartFile file) {
         var target = toEdit(id);
@@ -237,14 +247,17 @@ public class DocumentController {
     }
 
     @PutMapping("/api/documents/{id}")
-    @PreAuthorize("hasAnyAuthority('DOCUMENTS_MANAGE', 'TASKS_USE', 'RECRUITING_MANAGE')")
+    @PreAuthorize("hasAnyAuthority('DOCUMENTS_ATTACH', 'DOCUMENTS_MANAGE', 'TASKS_USE', 'RECRUITING_MANAGE')")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void update(@PathVariable UUID id, @Valid @RequestBody Edit body) {
         toEdit(id);
         String url = url(body.externalUrl());
         if (url == null && !db.sql("select exists (select 1 from document_version where document_id = :id)").param("id", id).query(Boolean.class).single())
             throw ApiException.invalid("Informe o endereço ou envie o arquivo.");
-        if (!db.sql("select category_id from document where id = :id").param("id", id).query(UUID.class).single().equals(body.categoryId())) assertCategory(body.categoryId());
+        if (!db.sql("select category_id from document where id = :id").param("id", id).query(UUID.class).single().equals(body.categoryId())) {
+            assertCategory(body.categoryId());
+            assertNotRequired(id);
+        }
         db.sql("update document set category_id = :category, title = :title, expires_on = :expires, external_url = :url, updated_at = now() where id = :id")
                 .param("category", body.categoryId()).param("title", body.title() == null ? "" : body.title().strip()).param("expires", body.expiresOn()).param("url", url).param("id", id).update();
         // Quem não vê a categoria restrita deixa de ver o documento, se não foi quem o enviou.
@@ -266,10 +279,11 @@ public class DocumentController {
     }
 
     @DeleteMapping("/api/documents/{id}")
-    @PreAuthorize("hasAnyAuthority('DOCUMENTS_MANAGE', 'TASKS_USE', 'RECRUITING_MANAGE')")
+    @PreAuthorize("hasAnyAuthority('DOCUMENTS_ATTACH', 'DOCUMENTS_MANAGE', 'TASKS_USE', 'RECRUITING_MANAGE')")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void delete(@PathVariable UUID id) {
         var target = toEdit(id);
+        assertNotRequired(id);
         record("DOCUMENT_DELETED", target, Map.of());
         db.sql("delete from document where id = :id").param("id", id).update();
     }
@@ -277,7 +291,7 @@ public class DocumentController {
     ////////////////////////////////////////////////////////////// categorias
 
     @GetMapping("/api/document-categories")
-    @PreAuthorize("hasAnyAuthority('DOCUMENTS_VIEW', 'DOCUMENTS_MANAGE', 'TASKS_USE', 'RECRUITING_MANAGE')")
+    @PreAuthorize("hasAnyAuthority('DOCUMENTS_VIEW', 'DOCUMENTS_ATTACH', 'DOCUMENTS_MANAGE', 'TASKS_USE', 'RECRUITING_MANAGE')")
     @Transactional(readOnly = true)
     public List<Category> categories() {
         return db.sql("select id, name, restricted, required, retention_years, active from document_category order by active desc, lower(name)").query(Category.class).list();
@@ -303,11 +317,15 @@ public class DocumentController {
         // Abrir uma categoria restrita revela o que já está nela.
         if (id != null && !me.can(Permission.DOCUMENTS_RESTRICTED) && db.sql("select restricted from document_category where id = :id").param("id", id).query(Boolean.class).optional().orElse(false))
             throw ApiException.forbidden("Só quem vê documentos restritos pode alterar esta categoria.");
+        var before = id == null ? null : db.sql("select id, name, restricted, required, retention_years, active from document_category where id = :id").param("id", id).query(Category.class).optional().orElse(null);
         UUID saved = db.sql(sql).param("id", id, java.sql.Types.OTHER).param("name", body.name().strip()).param("restricted", body.restricted()).param("required", body.required())
                 .param("years", body.retentionYears(), java.sql.Types.INTEGER).param("active", body.active()).query(UUID.class).optional().orElseThrow(ApiException::notFound);
-        audit.record("DOCUMENT_CATEGORY_SAVED", "DOCUMENT_CATEGORY", saved, Map.of("name", body.name().strip(), "restricted", body.restricted(), "required", body.required(), "active", body.active()));
+        audit.record("DOCUMENT_CATEGORY_SAVED", "DOCUMENT_CATEGORY", saved, Map.of("name", body.name().strip(), "restricted", body.restricted(), "required", body.required(), "active", body.active(),
+                "retentionYears", (before == null || java.util.Objects.equals(before.retentionYears(), body.retentionYears()) ? "" : years(before.retentionYears()) + " → ") + years(body.retentionYears())));
         return saved;
     }
+
+    private static String years(Integer years) { return years == null ? "prazo da empresa" : years + (years == 1 ? " ano" : " anos"); }
 
     ////////////////////////////////////////////////////////////// apoio
 
@@ -323,6 +341,16 @@ public class DocumentController {
     }
 
     private static String context(UUID version) { return Actor.require().tenantId() + "|document|" + version; }
+
+    /** O processo só pôde ser concluído por causa deste documento; sem outro no lugar, a prova dele sumiria. */
+    private void assertNotRequired(UUID id) {
+        db.sql("""
+                select p.name from document d join process p on p.status = 'DONE' and d.category_id = any(p.required_documents) and (p.id = d.process_id or p.employee_id = d.employee_id)
+                where d.id = :id and not exists (select 1 from document o where o.id <> d.id and o.category_id = d.category_id and (o.process_id = p.id or o.employee_id = p.employee_id)) limit 1""")
+                .param("id", id).query(String.class).optional().ifPresent(name -> {
+            throw ApiException.conflict("Este documento foi exigido para concluir o processo " + name + ". Anexe outro da mesma categoria antes, ou envie uma nova versão deste.");
+        });
+    }
 
     private void assertCategory(UUID id) {
         if (!db.sql("select active from document_category where id = :id").param("id", id).query(Boolean.class).optional().orElse(false)) throw ApiException.invalid("Escolha uma categoria em uso.");

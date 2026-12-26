@@ -4,6 +4,7 @@ import com.nexuspeople.access.Actor;
 import com.nexuspeople.access.Permission;
 import com.nexuspeople.datahub.EmployeeField;
 import com.nexuspeople.datahub.PeopleController;
+import com.nexuspeople.datahub.PeopleFilter;
 import com.nexuspeople.operations.ProcessController;
 import com.nexuspeople.shared.ApiException;
 import com.nexuspeople.shared.Audit;
@@ -13,6 +14,7 @@ import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpStatus;
@@ -46,21 +48,28 @@ public class RecruitingController {
     record VacancyInput(@NotBlank(message = "Dê um título.") @Size(max = 150) String title, @Size(max = 5000) String description, UUID departmentId, UUID unitId, UUID positionId,
                         @Min(value = 1, message = "Informe quantas posições.") @Max(500) int openings, UUID ownerId, LocalDate openedOn, LocalDate targetOn, @NotNull VacancyStatus status) {}
     record Candidate(UUID id, UUID vacancyId, String name, String email, String phone, String origin, Stage stage, UUID employeeId, OffsetDateTime createdAt, OffsetDateTime stageAt, int documents) {}
-    record CandidateInput(@NotBlank(message = "Informe o nome.") @Size(max = 200) String name, @Email(message = "E-mail inválido.") @Size(max = 200) String email, @Size(max = 50) String phone,
+    record CandidateInput(@NotBlank(message = "Informe o nome.") @Size(max = 200) String name, @Email(message = "E-mail inválido.") @Size(max = 200) String email, @Pattern(regexp = "|[+()\\d .\\-/]{8,50}", message = "Confira o telefone: use só números, com o DDD.") String phone,
                           @Size(max = 100) String origin) {}
     record Event(String kind, String body, String actor, OffsetDateTime createdAt) {}
     record VacancyDetail(Vacancy vacancy, List<Candidate> candidates) {}
     record CandidateDetail(Candidate candidate, Vacancy vacancy, List<Event> events) {}
     record Move(@NotNull Stage stage, @Size(max = 2000) String note) {}
     record Note(@NotBlank(message = "Escreva o comentário.") @Size(max = 5000) String body) {}
-    /** @param templateId processo a iniciar para a pessoa, normalmente a admissão */
-    record Hire(@NotNull(message = "Informe a admissão.") LocalDate hiredOn, UUID templateId, boolean sameName) {}
+    /**
+     * @param templateId processo a iniciar para a pessoa, normalmente a admissão
+     * @param fields     informações que o modelo do processo pede
+     * @param employeeId cadastro que já existe, de quem trabalhou na empresa e está voltando
+     */
+    record Hire(@NotNull(message = "Informe a admissão.") LocalDate hiredOn, UUID templateId, boolean sameName, Map<String, @Size(max = 1000) String> fields, UUID employeeId) {}
+    /** @param pendingProcesses em andamento para a pessoa e que quem desfez não pode cancelar */
+    record Undone(long pendingProcesses) {}
     record Created(UUID id) {}
     record Hired(UUID employeeId, UUID processId) {}
     record Origin(String name, long candidates, long hired) {}
     /** @param averageDays da abertura da vaga à contratação, nos últimos 12 meses */
     record Summary(long open, long remaining, long late, long inProgress, long hired, Double averageDays, List<Origin> origins) {}
 
+    private static final java.time.ZoneId BRAZIL = java.time.ZoneId.of("America/Sao_Paulo");
     private final JdbcClient db;
     private final PeopleController people;
     private final ProcessController processes;
@@ -92,7 +101,7 @@ public class RecruitingController {
                    v.status, v.opened_on, v.target_on, v.closed_on, v.status = 'OPEN' and coalesce(v.target_on < brazil_today(), false) as late, c.in_progress, c.hired
             from vacancy v left join department d on d.id = v.department_id left join unit u on u.id = v.unit_id left join job_position p on p.id = v.job_position_id
             left join membership m on m.user_id = v.owner_id
-            cross join lateral (select count(*) filter (where stage in ('NEW', 'SCREENING', 'INTERVIEW', 'OFFER')) as in_progress, count(*) filter (where stage = 'HIRED') as hired
+            cross join lateral (select count(*) filter (where stage in ('NEW', 'SCREENING', 'INTERVIEW', 'OFFER')) as in_progress, count(*) filter (where stage = 'HIRED' and joined(employee_id)) as hired
                                 from candidate where vacancy_id = v.id) c""";
     private static final String CANDIDATE = "select c.id, c.vacancy_id, c.name, c.email, c.phone, c.origin, c.stage, c.employee_id, c.created_at, c.stage_at, (select count(*) from document x where x.candidate_id = c.id) as documents"
             + " from candidate c join vacancy v on v.id = c.vacancy_id";
@@ -165,14 +174,14 @@ public class RecruitingController {
     @PreAuthorize("hasAuthority('RECRUITING_MANAGE')")
     @Transactional(readOnly = true)
     public Summary summary() {
-        var origins = db.sql("select coalesce(nullif(c.origin, ''), 'Não informada') as name, count(*) as candidates, count(*) filter (where c.stage = 'HIRED') as hired from candidate c join vacancy v on v.id = c.vacancy_id"
+        var origins = db.sql("select coalesce(nullif(c.origin, ''), 'Não informada') as name, count(*) as candidates, count(*) filter (where c.stage = 'HIRED' and joined(c.employee_id)) as hired from candidate c join vacancy v on v.id = c.vacancy_id"
                 + " where c.created_at > now() - interval '12 months'" + scope() + " group by 1 order by candidates desc, 1 limit 12").params(params()).query(Origin.class).list();
         return db.sql("select count(*) filter (where v.status = 'OPEN') as open, coalesce(sum(greatest(v.openings - c.hired, 0)) filter (where v.status = 'OPEN'), 0) as remaining,"
                 + " count(*) filter (where v.status = 'OPEN' and v.target_on < brazil_today()) as late, coalesce(sum(c.in_progress) filter (where v.status in ('OPEN', 'PAUSED')), 0) as in_progress,"
                 + " coalesce(sum(c.recent), 0) as hired, sum(c.days)::float8 / nullif(sum(c.recent), 0) as average_days from vacancy v"
-                + " cross join lateral (select count(*) filter (where stage = 'HIRED') as hired, count(*) filter (where stage in ('NEW', 'SCREENING', 'INTERVIEW', 'OFFER')) as in_progress,"
-                + " count(*) filter (where stage = 'HIRED' and stage_at > now() - interval '12 months') as recent,"
-                + " sum((stage_at at time zone 'America/Sao_Paulo')::date - v.opened_on) filter (where stage = 'HIRED' and stage_at > now() - interval '12 months') as days"
+                + " cross join lateral (select count(*) filter (where stage = 'HIRED' and joined(employee_id)) as hired, count(*) filter (where stage in ('NEW', 'SCREENING', 'INTERVIEW', 'OFFER')) as in_progress,"
+                + " count(*) filter (where stage = 'HIRED' and joined(employee_id) and stage_at > now() - interval '12 months') as recent,"
+                + " sum((stage_at at time zone 'America/Sao_Paulo')::date - v.opened_on) filter (where stage = 'HIRED' and joined(employee_id) and stage_at > now() - interval '12 months') as days"
                 + " from candidate where vacancy_id = v.id) c where true" + scope()).params(params())
                 .query((rs, i) -> new Summary(rs.getLong("open"), rs.getLong("remaining"), rs.getLong("late"), rs.getLong("in_progress"), rs.getLong("hired"),
                         rs.getObject("average_days", Double.class), origins)).single();
@@ -245,15 +254,16 @@ public class RecruitingController {
         if (c.stage() == Stage.HIRED) throw ApiException.conflict("Esta pessoa já foi contratada.");
         var v = vacancy(c.vacancyId());
         if (v.status() == VacancyStatus.FILLED || v.status() == VacancyStatus.CANCELLED) throw ApiException.conflict("A vaga já foi encerrada. Reabra-a para contratar.");
+        if (body.hiredOn().isAfter(LocalDate.now(BRAZIL).plusYears(1))) throw ApiException.invalid("A admissão está a mais de um ano. Confira o ano.");
         var values = new EnumMap<EmployeeField, String>(EmployeeField.class);
-        values.put(EmployeeField.FULL_NAME, c.name());
+        if (body.employeeId() == null) values.put(EmployeeField.FULL_NAME, c.name());
         values.put(EmployeeField.HIRED_ON, body.hiredOn().toString());
         if (c.phone() != null) values.put(EmployeeField.PHONE, c.phone());
         if (v.departmentId() != null) values.put(EmployeeField.DEPARTMENT, v.departmentId().toString());
         if (v.unitId() != null) values.put(EmployeeField.UNIT, v.unitId().toString());
         if (v.positionId() != null) values.put(EmployeeField.POSITION, v.positionId().toString());
         UUID manual = db.sql("select id from data_source where builtin").query(UUID.class).single();
-        UUID employee = people.create(new PeopleController.NewPerson(manual, null, values, body.sameName())).id();
+        UUID employee = body.employeeId() == null ? people.create(new PeopleController.NewPerson(manual, null, values, body.sameName())).id() : rehire(body.employeeId(), manual, values, body.hiredOn());
         db.sql("update candidate set employee_id = :employee where id = :id").param("employee", employee).param("id", id).update();
         db.sql("update document set employee_id = :employee where candidate_id = :id").param("employee", employee).param("id", id).update();
         stage(id, Stage.HIRED);
@@ -265,13 +275,54 @@ public class RecruitingController {
         UUID process = null;
         if (body.templateId() != null) {
             if (!Actor.require().can(Permission.TASKS_MANAGE)) throw ApiException.forbidden("Só quem gerencia processos pode iniciar a admissão.");
-            process = processes.start(new ProcessController.Start(body.templateId(), null, employee, null, null, Map.of(), false)).id();
+            process = processes.start(new ProcessController.Start(body.templateId(), null, employee, null, null, body.fields() == null ? Map.of() : body.fields(), false)).id();
         }
         return new Hired(employee, process);
     }
 
+    /** Quem já trabalhou aqui volta para o mesmo cadastro; o vínculo anterior fica no histórico. */
+    private UUID rehire(UUID person, UUID source, Map<EmployeeField, String> values, LocalDate hiredOn) {
+        record Past(String situation, LocalDate last) {}
+        var past = db.sql("select " + PeopleFilter.SITUATION + " as situation, e.terminated_on as last from employee e where e.id = :id and e.anonymized_at is null" + PeopleFilter.scope())
+                .params(PeopleFilter.scopeParams()).param("id", person).query(Past.class).optional().orElseThrow(() -> ApiException.invalid("Escolha um cadastro que exista."));
+        if (!past.situation().equals("TERMINATED") && !past.situation().equals("WITHDRAWN")) throw ApiException.conflict("Esta pessoa ainda está no quadro ou com admissão prevista.");
+        if (past.last() != null && !hiredOn.isAfter(past.last())) throw ApiException.invalid("A nova admissão precisa ser depois do último desligamento.");
+        values.put(EmployeeField.STATUS, "ACTIVE");
+        people.update(person, new PeopleController.Values(source, values, null));
+        if (!db.sql("select " + PeopleFilter.SITUATION + " in ('ACTIVE', 'ON_LEAVE', 'UPCOMING') from employee e where e.id = :id").param("id", person).query(Boolean.class).single())
+            throw ApiException.conflict("Outra fonte ainda informa que esta pessoa saiu e vale mais que o cadastro manual. Atualize a fonte ou resolva a divergência em Pessoas.");
+        return person;
+    }
+
+    /** A pessoa contratada não chegou a entrar. O cadastro fica como não admitido e a posição volta a ficar aberta. */
+    @PostMapping("/api/candidates/{id}/undo-hire")
+    @PreAuthorize("hasAuthority('RECRUITING_MANAGE') and hasAuthority('PEOPLE_EDIT')")
+    public Undone undoHire(@PathVariable UUID id) {
+        var c = lock(id);
+        if (c.stage() != Stage.HIRED || c.employeeId() == null) throw ApiException.conflict("Esta pessoa não está como contratada.");
+        String situation = db.sql("select " + PeopleFilter.SITUATION + " from employee e where e.id = :id").param("id", c.employeeId()).query(String.class).single();
+        if (!situation.equals("UPCOMING") && !situation.equals("WITHDRAWN")) throw ApiException.conflict("A pessoa já entrou na empresa. Registre o desligamento em Pessoas.");
+        boolean returning = db.sql("select exists (select 1 from employee_period where employee_id = :id)").param("id", c.employeeId()).query(Boolean.class).single();
+        if (returning) throw ApiException.conflict("Esta pessoa já trabalhou aqui antes, então o cadastro dela não pode virar “não admitido”. Corrija a admissão em Pessoas.");
+        if (situation.equals("UPCOMING")) {
+            UUID manual = db.sql("select id from data_source where builtin").query(UUID.class).single();
+            people.update(c.employeeId(), new PeopleController.Values(manual, Map.of(EmployeeField.STATUS, "WITHDRAWN"), null));
+        }
+        stage(id, Stage.WITHDRAWN);
+        var v = vacancy(c.vacancyId());
+        if (v.status() == VacancyStatus.FILLED) {
+            db.sql("update vacancy set status = 'OPEN', closed_on = null where id = :id").param("id", v.id()).update();
+            audit.record("VACANCY_SAVED", "VACANCY", v.id(), Map.of("title", v.title(), "status", VacancyStatus.OPEN));
+        }
+        audit.record("HIRE_UNDONE", "PERSON", c.employeeId(), Map.of("vacancy", v.title()));
+        var open = db.sql("select id from process where employee_id = :id and status = 'OPEN'").param("id", c.employeeId()).query(UUID.class).list();
+        if (!Actor.require().can(Permission.TASKS_MANAGE)) return new Undone(open.size());
+        open.forEach(processes::cancel);
+        return new Undone(0);
+    }
+
     @DeleteMapping("/api/candidates/{id}")
-    @PreAuthorize("hasAuthority('RECRUITING_MANAGE')")
+    @PreAuthorize("hasAuthority('RECRUITING_MANAGE') and hasAuthority('RECRUITING_DELETE')")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void delete(@PathVariable UUID id) {
         var c = lock(id);

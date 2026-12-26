@@ -16,6 +16,7 @@ import tools.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -81,7 +82,7 @@ public class ImportService {
         var layout = layout(file(id), null, 1);
         var template = template(draft.sourceId(), layout.names(), true);
         if (template == null) throw ApiException.conflict("As colunas da API mudaram ou ainda não foram mapeadas. Busque os dados, confira e guarde o mapeamento.");
-        run(id, suggest(layout, template), false);
+        run(id, suggest(layout, template), false, null);
     }
 
     private UUID draft(UUID sourceId, String fileName, byte[] file, String origin) {
@@ -133,7 +134,8 @@ public class ImportService {
     }
 
     /** Tudo ou nada: se algo inesperado acontecer, nenhuma linha fica gravada. Linhas recusadas pelo plano ficam no resultado. */
-    public void run(UUID id, Options options, boolean saveTemplate) {
+    public void run(UUID id, Options options, boolean saveTemplate, YearMonth reference) {
+        if (reference != null && (reference.isAfter(YearMonth.now().plusMonths(1)) || reference.isBefore(YearMonth.now().minusYears(5)))) throw ApiException.invalid("Confira o mês da folha.");
         var draft = draft(id);
         if (!draft.sourceActive()) throw ApiException.conflict("Esta fonte está pausada. Reative-a para importar.");
         // Uma importação por vez em cada fonte.
@@ -146,6 +148,7 @@ public class ImportService {
         if (counts.getOrDefault(Plan.Outcome.CREATE, 0L) + counts.getOrDefault(Plan.Outcome.UPDATE, 0L) + counts.getOrDefault(Plan.Outcome.UNCHANGED, 0L) == 0)
             throw ApiException.invalid("Nenhuma linha está pronta para importar. Resolva os erros e as pendências primeiro.");
 
+        if (reference != null) db.sql("update import_run set reference_month = :month where id = :id").param("month", reference.atDay(1)).param("id", id).update();
         apply(draft, plan);
         saveAbsent(draft.sourceId(), plan);
         hub.received(draft.sourceId());

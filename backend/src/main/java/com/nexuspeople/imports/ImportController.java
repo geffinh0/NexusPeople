@@ -15,6 +15,7 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
 import java.time.OffsetDateTime;
+import java.time.YearMonth;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -25,7 +26,8 @@ public class ImportController {
     record Created(UUID id) {}
     record PreviewRequest(Options options, Plan.Outcome only, int page) {}
     record RevealRequest(@NotNull Options options, @NotNull @Size(max = 200) List<Integer> lines) {}
-    record RunRequest(@NotNull Options options, boolean saveTemplate) {}
+    /** @param referenceMonth de qual mês é a folha, quando o arquivo traz salário */
+    record RunRequest(@NotNull Options options, boolean saveTemplate, YearMonth referenceMonth) {}
     record Run(UUID id, String fileName, UUID sourceId, String sourceName, String status, String actor, boolean mine, OffsetDateTime createdAt,
                OffsetDateTime finishedAt, int created, int updated, int unchanged, int skipped, int pending, int failed) {}
     record Issue(int line, String kind, String externalId, String name, List<String> messages) {}
@@ -95,7 +97,7 @@ public class ImportController {
     @PostMapping("/{id}/run")
     @PreAuthorize("hasAuthority('IMPORTS_RUN')")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void run(@PathVariable UUID id, @Valid @RequestBody RunRequest body) { imports.run(id, body.options(), body.saveTemplate()); }
+    public void run(@PathVariable UUID id, @Valid @RequestBody RunRequest body) { imports.run(id, body.options(), body.saveTemplate(), body.referenceMonth()); }
 
     @PostMapping("/{id}/discard")
     @PreAuthorize("hasAuthority('IMPORTS_RUN')")

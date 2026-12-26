@@ -63,7 +63,7 @@ public class NoticeMailer {
         });
         if (batch.notices().isEmpty()) return true;
         var body = new StringBuilder("Avisos em ").append(batch.company()).append(":\n\n");
-        batch.notices().stream().limit(MAX_LINES).forEach(n -> body.append("- ").append(n.text()).append("\n  ").append(mailer.link(n.link())).append("\n\n"));
+        batch.notices().stream().limit(MAX_LINES).forEach(n -> body.append("- ").append(n.text().replaceAll("[\\p{Cntrl}\\s]+", " ")).append("\n  ").append(mailer.link(n.link())).append("\n\n"));
         int more = batch.notices().size() - MAX_LINES;
         if (more > 0) body.append("E mais ").append(more).append(".\n\n");
         body.append("Para mudar a frequência destes e-mails: ").append(mailer.link("/conta")).append('\n');

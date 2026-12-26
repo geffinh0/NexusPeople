@@ -1,5 +1,6 @@
 package com.nexuspeople.company;
 
+import com.nexuspeople.access.Actor;
 import com.nexuspeople.shared.ApiException;
 import com.nexuspeople.shared.Audit;
 import jakarta.validation.Valid;
@@ -50,6 +51,7 @@ public class StructureController {
     @PreAuthorize("hasAuthority('ORG_MANAGE')")
     @ResponseStatus(HttpStatus.CREATED)
     public Item create(@PathVariable Kind kind, @Valid @RequestBody Input body) {
+        assertWholeCompany();
         var item = db.sql("insert into " + kind.table + " (tenant_id, name, code) values (ctx_tenant(), :name, :code) returning id, name, code, active")
                 .param("name", body.name().trim()).param("code", blankToNull(body.code())).query(Item.class).single();
         audit.record("STRUCTURE_CREATED", kind.name(), item.id(), Map.of("name", item.name()));
@@ -60,11 +62,18 @@ public class StructureController {
     @PreAuthorize("hasAuthority('ORG_MANAGE')")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void update(@PathVariable Kind kind, @PathVariable UUID id, @Valid @RequestBody Input body) {
+        assertWholeCompany();
         boolean active = body.active() == null || body.active();
         int changed = db.sql("update " + kind.table + " set name = :name, code = :code, active = :active where id = :id")
                 .param("name", body.name().trim()).param("code", blankToNull(body.code())).param("active", active).param("id", id).update();
         if (changed == 0) throw ApiException.notFound();
         audit.record("STRUCTURE_CHANGED", kind.name(), id, Map.of("name", body.name().trim(), "active", active));
+    }
+
+    /** Unidades, departamentos e cargos são usados pela empresa toda. */
+    private static void assertWholeCompany() {
+        var me = Actor.require();
+        if (!me.departmentIds().isEmpty() || !me.unitIds().isEmpty()) throw ApiException.forbidden("A estrutura é da empresa toda e o seu acesso é restrito a parte dela.");
     }
 
     private static String blankToNull(String s) { return s == null || s.isBlank() ? null : s.trim(); }

@@ -40,7 +40,8 @@ public class TaskController {
     /** O que quem trabalha em uma etapa precisa saber do processo. openBefore: etapas anteriores ainda abertas. */
     record Context(String template, UUID startedBy, String starter, Map<String, String> fields, int hidden, List<String> openBefore) {}
     record Load(UUID id, String name, long open, long overdue, long week) {}
-    record Person(UUID id, String name) {}
+    /** @param decides pode ser responsável por uma aprovação */
+    record Person(UUID id, String name, boolean decides) {}
     record Summary(long mine, long overdue, long today, long approvals, long processes) {}
     record Created(UUID id) {}
     record StatusChange(@NotNull TaskService.Status status, boolean stop) {}
@@ -68,7 +69,7 @@ public class TaskController {
     @GetMapping
     @PreAuthorize("hasAuthority('TASKS_USE')")
     @Transactional(readOnly = true)
-    public Page list(@RequestParam(defaultValue = "mine") String scope, @RequestParam(defaultValue = "open") String state, @RequestParam(defaultValue = "false") boolean overdue,
+    public Page list(@RequestParam(defaultValue = "mine") String scope, @RequestParam(defaultValue = "open") String state, @RequestParam(defaultValue = "false") boolean overdue, @RequestParam(defaultValue = "false") boolean approval,
                      @RequestParam(required = false) UUID assignee, @RequestParam(required = false) UUID employee, @RequestParam(required = false) LocalDate from,
                      @RequestParam(required = false) LocalDate to, @RequestParam(defaultValue = "0") int page) {
         var where = new StringBuilder(" where ").append(TaskService.visible());
@@ -77,6 +78,7 @@ public class TaskController {
         if (state.equals("open")) where.append(" and ").append(OPEN);
         if (state.equals("closed")) where.append(" and not ").append(OPEN);
         if (overdue) where.append(" and t.due_on < (now() at time zone 'America/Sao_Paulo')::date");
+        if (approval) where.append(" and t.approval");
         if (assignee != null) { where.append(" and t.assignee_id = :assignee"); params.put("assignee", assignee); }
         if (employee != null) { where.append(" and t.employee_id = :employee"); params.put("employee", employee); }
         if (from != null) { where.append(" and t.due_on >= :from"); params.put("from", from); }
@@ -109,7 +111,7 @@ public class TaskController {
     @Transactional(readOnly = true)
     public List<Person> people() {
         return db.sql("""
-                select m.user_id as id, m.display_name as name from membership m join role r on r.id = m.role_id
+                select m.user_id as id, m.display_name as name, 'APPROVALS_DECIDE' = any(r.permissions) as decides from membership m join role r on r.id = m.role_id
                 where m.status <> 'DISABLED' and 'TASKS_USE' = any(r.permissions) order by lower(m.display_name)""").query(Person.class).list();
     }
 
@@ -135,7 +137,7 @@ public class TaskController {
                     Arrays.asList((UUID[]) rs.getArray("participants").getArray()), json.readValue(rs.getString("items"), new TypeReference<>() {}), events,
                     open && (manages || row.processId() == null && me.userId().equals(creator)),
                     row.decision() == null && (manages || responsible || row.processId() == null && me.userId().equals(creator)),
-                    open && row.approval() && responsible && !row.blocked(), rs.getBoolean("own_request"), context);
+                    open && row.approval() && responsible && !row.blocked() && me.can(Permission.APPROVALS_DECIDE), rs.getBoolean("own_request"), context);
         }).single();
     }
 
