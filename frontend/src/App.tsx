@@ -11,6 +11,7 @@ import { PersonPage } from './pages/Person'
 import { Platform } from './pages/Platform'
 import { Reports } from './pages/Reports'
 import { Authorities, Sources } from './pages/Sources'
+import { Calendar, NotificationsPage, Processes, ProcessPage, TaskPage, Tasks, Templates, useInbox } from './pages/Tasks'
 import { Empty, Loaded, Logo } from './ui'
 
 const ADMIN: [string, string, Permission | null][] = [
@@ -31,6 +32,15 @@ export function App() {
             <Route path="pessoas" element={<Need permission="PEOPLE_VIEW"><People /></Need>} />
             <Route path="pessoas/nova" element={<Need permission="PEOPLE_EDIT"><NewPerson /></Need>} />
             <Route path="pessoas/:id" element={<Need permission="PEOPLE_VIEW"><PersonPage /></Need>} />
+            <Route element={<Need permission="TASKS_USE"><WorkTabs /></Need>}>
+              <Route path="tarefas" element={<Tasks />} />
+              <Route path="processos" element={<Processes />} />
+              <Route path="calendario" element={<Calendar />} />
+              <Route path="modelos" element={<Need permission="TASKS_MANAGE"><Templates /></Need>} />
+            </Route>
+            <Route path="tarefas/:id" element={<Need permission="TASKS_USE"><TaskPage /></Need>} />
+            <Route path="processos/:id" element={<Need permission="TASKS_USE"><ProcessPage /></Need>} />
+            <Route path="avisos" element={<NotificationsPage />} />
             <Route path="relatorios" element={<Need permission="PEOPLE_VIEW"><Reports /></Need>} />
             <Route path="integracoes" element={<Need permission="SOURCES_VIEW"><Tabs base="/integracoes" items={[['', 'Fontes de dados'], ['importacoes', 'Importações'], ['oficiais', 'Fonte oficial por campo']]} /></Need>}>
               <Route index element={<Sources />} />
@@ -60,6 +70,7 @@ export function App() {
 
 function Home({ session }: { session: Session }) {
   if (session.permissions.includes('PEOPLE_VIEW')) return <Overview />
+  if (session.permissions.includes('TASKS_USE')) return <Navigate to="/tarefas" replace />
   if (session.tenantId) {
     const first = ADMIN.find(([, , p]) => p && session.permissions.includes(p))
     if (first) return <Navigate to={'/administracao/' + first[0]} replace />
@@ -76,6 +87,11 @@ function Need({ permission, children }: { permission: Permission; children: Reac
 function AdminTabs() {
   const can = useCan()
   return <Tabs base="/administracao" items={ADMIN.filter(([, , p]) => !p || can(p)).map(([to, text]) => [to, text])} />
+}
+
+function WorkTabs() {
+  const can = useCan()
+  return <Tabs base="" items={[['tarefas', 'Tarefas'], ['processos', 'Processos'], ['calendario', 'Calendário'], ...(can('TASKS_MANAGE') ? [['modelos', 'Modelos de processo'] as [string, string]] : [])]} />
 }
 
 function Tabs({ base, items }: { base: string; items: [string, string][] }) {
@@ -97,13 +113,16 @@ function Shell({ session }: { session: Session }) {
   const [open, setOpen] = useState(false)
   useEffect(() => setOpen(false), [location])
 
+  const unread = useInbox(!!session.tenantId).data?.unread ?? 0
   const admin = ADMIN.find(([, , p]) => p && can(p))
   const links = [
     can('PEOPLE_VIEW') && ['/', 'Visão geral'],
+    can('TASKS_USE') && ['/tarefas', 'Tarefas e processos'],
     can('PEOPLE_VIEW') && ['/pessoas', 'Pessoas'],
     can('PEOPLE_VIEW') && ['/relatorios', 'Relatórios'],
     can('SOURCES_VIEW') && ['/integracoes', 'Integrações'],
     admin && ['/administracao/' + admin[0], 'Administração'],
+    session.tenantId && ['/avisos', 'Avisos'],
     session.user!.platformAdmin && ['/plataforma', 'Plataforma'],
   ].filter(Boolean) as [string, string][]
 
@@ -131,8 +150,8 @@ function Shell({ session }: { session: Session }) {
           <nav aria-label="Principal">
             {links.map(([to, text]) => {
               const root = '/' + to.split('/')[1]
-              const active = root === '/' ? location.pathname === '/' : location.pathname.startsWith(root)
-              return <Link key={to} to={to} className={active ? 'active' : ''} aria-current={active ? 'page' : undefined}>{text}</Link>
+              const active = root === '/' ? location.pathname === '/' : location.pathname.startsWith(root) || (root === '/tarefas' && /^\/(processos|calendario|modelos)/.test(location.pathname))
+              return <Link key={to} to={to} className={active ? 'active' : ''} aria-current={active ? 'page' : undefined}>{text}{to === '/avisos' && unread > 0 && <span className="badge" aria-label={`${unread} não lidos`}>{unread}</span>}</Link>
             })}
           </nav>
           <div className="me">

@@ -1,0 +1,305 @@
+package com.nexuspeople.operations;
+
+import com.nexuspeople.access.Actor;
+import com.nexuspeople.access.Permission;
+import com.nexuspeople.datahub.PeopleFilter;
+import com.nexuspeople.shared.ApiException;
+import com.nexuspeople.shared.Audit;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
+import org.springframework.jdbc.core.simple.JdbcClient;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
+import org.springframework.transaction.annotation.Transactional;
+import tools.jackson.databind.ObjectMapper;
+
+import java.time.LocalDate;
+import java.time.YearMonth;
+import java.time.ZoneId;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.UUID;
+
+/** Regras de tarefas: quem pode ver e agir, aprovações, recorrência, histórico e avisos. */
+@Service
+@Transactional(propagation = Propagation.MANDATORY)
+public class TaskService {
+    public enum Status {
+        TODO("Não iniciada"), DOING("Em andamento"), WAITING("Aguardando terceiros"), REVIEW("Em revisão"), DONE("Concluída"), CANCELLED("Cancelada");
+
+        final String label;
+        Status(String label) { this.label = label; }
+        boolean closed() { return this == DONE || this == CANCELLED; }
+    }
+    public enum Priority { LOW, NORMAL, HIGH, URGENT }
+    public enum Recurrence { NONE, WEEKLY, MONTHLY, YEARLY }
+
+    public record Item(@NotBlank @Size(max = 300) String text, boolean done) {}
+    public record Draft(@NotBlank(message = "Dê um título.") @Size(max = 200) String title, @Size(max = 5000) String description, Priority priority, LocalDate dueOn,
+                        Recurrence recurrence, UUID assigneeId, @Size(max = 30) List<UUID> participants, @Size(max = 50) List<@Valid Item> items, UUID employeeId,
+                        boolean approval) {}
+    private record Task(UUID id, String title, Status status, LocalDate dueOn, Recurrence recurrence, int recurrenceDay, boolean approval, String decision,
+                        UUID assigneeId, UUID[] participants, UUID employeeId, UUID processId, UUID createdBy) {
+        List<UUID> involved() {
+            var all = new ArrayList<>(List.of(participants));
+            all.add(assigneeId);
+            all.add(createdBy);
+            return all;
+        }
+    }
+
+    static final ZoneId BRAZIL = ZoneId.of("America/Sao_Paulo");
+    /** Tarefas (alias t) que a pessoa pode ver: as de que participa ou, com a permissão de gerenciar, todas. */
+    static String visible() {
+        return Actor.require().can(Permission.TASKS_MANAGE) ? "true" : "(t.assignee_id = ctx_user() or t.created_by = ctx_user() or ctx_user() = any(t.participants))";
+    }
+    /** A etapa espera uma aprovação anterior do mesmo processo. */
+    static final String BLOCKED = "exists (select 1 from task a where a.process_id = t.process_id and a.step < t.step and a.approval and a.status not in ('DONE', 'CANCELLED'))";
+
+    private final JdbcClient db;
+    private final Notifications notifications;
+    private final Audit audit;
+    private final ObjectMapper json;
+
+    TaskService(JdbcClient db, Notifications notifications, Audit audit, ObjectMapper json) {
+        this.db = db;
+        this.notifications = notifications;
+        this.audit = audit;
+        this.json = json;
+    }
+
+    public UUID create(Draft d, UUID processId, Integer step) {
+        assertPeople(d.assigneeId(), d.participants());
+        assertEmployee(d.employeeId());
+        if (d.approval() && d.assigneeId() == null) throw ApiException.invalid("Uma aprovação precisa de responsável.");
+        var recurrence = d.recurrence() == null ? Recurrence.NONE : d.recurrence();
+        assertRecurrence(recurrence, d.dueOn(), d.approval());
+        UUID id = db.sql("""
+                insert into task (tenant_id, title, description, priority, due_on, recurrence, recurrence_day, approval, assignee_id, participants, items,
+                                  employee_id, process_id, step, created_by)
+                values (ctx_tenant(), :title, :description, :priority, cast(:due as date), :recurrence, extract(day from cast(:due as date)), :approval,
+                        cast(:assignee as uuid), :participants, cast(:items as jsonb), cast(:employee as uuid), cast(:process as uuid), cast(:step as int), ctx_user())
+                returning id""")
+                .params(params(d, recurrence)).param("approval", d.approval()).param("process", text(processId)).param("step", step).query(UUID.class).single();
+        event(id, "CREATED", "");
+        audit.record("TASK_CREATED", "TASK", id, Map.of("title", d.title().trim()));
+        if (processId == null) notifications.send(Collections.singletonList(d.assigneeId()), "Nova tarefa para você: " + d.title().trim(), "/tarefas/" + id);
+        return id;
+    }
+
+    public void update(UUID id, Draft d) {
+        var before = editable(id);
+        assertOpen(before);
+        assertPeople(d.assigneeId(), d.participants());
+        if (d.employeeId() != null && !d.employeeId().equals(before.employeeId())) assertEmployee(d.employeeId());
+        if (before.approval() && d.assigneeId() == null) throw ApiException.invalid("Uma aprovação precisa de responsável.");
+        var recurrence = d.recurrence() == null || before.processId() != null ? Recurrence.NONE : d.recurrence();
+        assertRecurrence(recurrence, d.dueOn(), before.approval());
+        db.sql("""
+                update task set title = :title, description = :description, priority = :priority, due_on = cast(:due as date), recurrence = :recurrence,
+                    recurrence_day = extract(day from cast(:due as date)), assignee_id = cast(:assignee as uuid), participants = :participants,
+                    items = cast(:items as jsonb), employee_id = cast(:employee as uuid), updated_at = now() where id = :id""")
+                .params(params(d, recurrence)).param("id", id).update();
+        if (!Objects.equals(before.assigneeId(), d.assigneeId())) {
+            event(id, "ASSIGNED", d.assigneeId() == null ? "ninguém" : name(d.assigneeId()));
+            notifications.send(Collections.singletonList(d.assigneeId()), "Agora é com você: " + d.title().trim(), "/tarefas/" + id);
+        }
+        if (!Objects.equals(before.dueOn(), d.dueOn())) event(id, "DUE", d.dueOn() == null ? "" : d.dueOn().toString());
+        event(id, "EDITED", "");
+        audit.record("TASK_UPDATED", "TASK", id, Map.of("title", d.title().trim()));
+    }
+
+    public void items(UUID id, List<Item> items) {
+        assertOpen(workable(id));
+        db.sql("update task set items = cast(:items as jsonb), updated_at = now() where id = :id").param("items", json.writeValueAsString(items)).param("id", id).update();
+    }
+
+    public void comment(UUID id, String body) {
+        var task = load(id, visible());
+        event(id, "COMMENT", body.trim());
+        notifications.send(task.involved(), Actor.require().name() + " comentou em " + task.title(), "/tarefas/" + id);
+    }
+
+    public void status(UUID id, Status status) {
+        lockProcess(id);
+        var task = workable(id);
+        if (task.status() == status) return;
+        if (task.approval() && status == Status.DONE) throw ApiException.invalid("Esta tarefa é uma aprovação: aprove ou recuse.");
+        if (task.decision() != null) throw ApiException.conflict("Uma aprovação decidida não pode ser reaberta.");
+        if (status != Status.CANCELLED && status != Status.TODO) assertNotBlocked(id);
+        change(task, status);
+    }
+
+    /** Só quem é responsável decide, mesmo que outra pessoa gerencie as tarefas. Para trocar quem decide, reatribua. */
+    public void decide(UUID id, boolean approved, String comment) {
+        lockProcess(id);
+        var task = load(id, visible());
+        if (!task.approval() || task.status().closed()) throw ApiException.conflict("Não há decisão pendente aqui.");
+        if (!Actor.require().userId().equals(task.assigneeId())) throw ApiException.forbidden("Só a pessoa responsável pode decidir.");
+        if (!approved && (comment == null || comment.isBlank())) throw ApiException.invalid("Explique por que está recusando.");
+        assertNotBlocked(id);
+        db.sql("update task set decision = :decision where id = :id").param("decision", approved ? "APPROVED" : "REJECTED").param("id", id).update();
+        event(id, approved ? "APPROVED" : "REJECTED", comment == null ? "" : comment.trim());
+        audit.record(approved ? "APPROVAL_GRANTED" : "APPROVAL_REJECTED", "TASK", id, Map.of("title", task.title()));
+        notifications.send(task.involved(), (approved ? "Aprovado: " : "Recusado: ") + task.title(), "/tarefas/" + id);
+        if (!approved && task.processId() != null) {
+            db.sql("update process set status = 'REJECTED', finished_at = now() where id = :id").param("id", task.processId()).update();
+            closeRemaining(task.processId(), id);
+        }
+        change(task, Status.DONE);
+    }
+
+    /** Encerra as etapas abertas de um processo que parou no meio. */
+    void closeRemaining(UUID processId, UUID except) {
+        for (UUID open : db.sql("""
+                update task set status = 'CANCELLED', finished_at = now(), updated_at = now()
+                where process_id = :process and status not in ('DONE', 'CANCELLED') and id is distinct from cast(:except as uuid) returning id""")
+                .param("process", processId).param("except", text(except)).query(UUID.class).list()) event(open, "STATUS", Status.CANCELLED.label);
+    }
+
+    private void change(Task task, Status status) {
+        db.sql("update task set status = :status, finished_at = case when :closed then now() end, updated_at = now() where id = :id")
+                .param("status", status.name()).param("closed", status.closed()).param("id", task.id()).update();
+        event(task.id(), "STATUS", status.label);
+        audit.record("TASK_STATUS", "TASK", task.id(), Map.of("title", task.title(), "status", status.label));
+        if (status == Status.DONE && task.recurrence() != Recurrence.NONE) repeat(task);
+        if (task.processId() != null) followProcess(task, status);
+        else if (status.closed()) notifications.send(List.of(task.createdBy()), status.label + ": " + task.title(), "/tarefas/" + task.id());
+    }
+
+    private void followProcess(Task task, Status status) {
+        var process = db.sql("select name, status, started_by from process where id = :id").param("id", task.processId()).query().singleRow();
+        String current = (String) process.get("status");
+        if (current.equals("REJECTED") || current.equals("CANCELLED")) {
+            if (!status.closed()) throw ApiException.conflict("O processo já foi encerrado.");
+            return;
+        }
+        boolean finished = !db.sql("select exists (select 1 from task where process_id = :id and status not in ('DONE', 'CANCELLED'))")
+                .param("id", task.processId()).query(Boolean.class).single();
+        db.sql("update process set status = :status, finished_at = case when :done then now() end where id = :id")
+                .param("status", finished ? "DONE" : "OPEN").param("done", finished).param("id", task.processId()).update();
+        if (finished) {
+            audit.record("PROCESS_DONE", "PROCESS", task.processId(), Map.of("name", process.get("name")));
+            notifications.send(List.of((UUID) process.get("started_by")), "Processo concluído: " + process.get("name"), "/processos/" + task.processId());
+        } else if (status.closed()) announceNext(task.processId());
+    }
+
+    /** Avisa quem cuida da próxima etapa liberada. */
+    void announceNext(UUID processId) {
+        db.sql("select t.id, t.title, t.assignee_id, p.name from task t join process p on p.id = t.process_id where t.process_id = :id"
+                + " and t.status = 'TODO' and not " + BLOCKED + " order by t.step limit 1").param("id", processId).query(rs -> {
+            notifications.send(Collections.singletonList(rs.getObject("assignee_id", UUID.class)),
+                    "Próxima etapa de " + rs.getString("name") + ": " + rs.getString("title"), "/tarefas/" + rs.getString("id"));
+        });
+    }
+
+    /** A próxima ocorrência nasce quando esta termina e nunca nasce atrasada. */
+    private void repeat(Task task) {
+        var today = LocalDate.now(BRAZIL);
+        var due = task.dueOn();
+        do {
+            due = switch (task.recurrence()) {
+                case WEEKLY -> due.plusWeeks(1);
+                case YEARLY -> due.plusYears(1);
+                default -> {
+                    var month = YearMonth.from(due).plusMonths(1);
+                    yield month.atDay(Math.min(task.recurrenceDay(), month.lengthOfMonth()));
+                }
+            };
+        } while (due.isBefore(today));
+        UUID next = db.sql("""
+                insert into task (tenant_id, title, description, priority, due_on, recurrence, recurrence_day, assignee_id, participants, items, employee_id, created_by)
+                select tenant_id, title, description, priority, cast(:due as date), recurrence, recurrence_day, assignee_id, participants,
+                       (select coalesce(jsonb_agg(i || '{"done": false}'), '[]') from jsonb_array_elements(items) i), employee_id, created_by
+                from task where id = :id returning id""").param("due", due).param("id", task.id()).query(UUID.class).single();
+        event(next, "CREATED", "Repetição automática");
+        db.sql("update task set recurrence = 'NONE' where id = :id").param("id", task.id()).update(); // reabrir e concluir de novo não gera outra
+    }
+
+    /** Mudanças nas etapas de um mesmo processo acontecem uma de cada vez. */
+    private void lockProcess(UUID taskId) {
+        db.sql("select p.id from process p join task t on t.process_id = p.id where t.id = :id for update of p").param("id", taskId).query(UUID.class).optional();
+    }
+
+    private void assertNotBlocked(UUID id) {
+        if (db.sql("select " + BLOCKED + " from task t where t.id = :id").param("id", id).query(Boolean.class).single())
+            throw ApiException.conflict("Esta etapa espera uma aprovação anterior.");
+    }
+
+    private static void assertOpen(Task task) {
+        if (task.status().closed()) throw ApiException.conflict("A tarefa já foi encerrada. Reabra-a para alterar.");
+    }
+
+    private static void assertRecurrence(Recurrence recurrence, LocalDate due, boolean approval) {
+        if (recurrence == Recurrence.NONE) return;
+        if (due == null) throw ApiException.invalid("Uma tarefa que se repete precisa de prazo.");
+        if (approval) throw ApiException.invalid("Uma aprovação não pode se repetir.");
+    }
+
+    private Task editable(UUID id) {
+        return load(id, Actor.require().can(Permission.TASKS_MANAGE) ? "true" : "t.created_by = ctx_user()");
+    }
+
+    private Task workable(UUID id) {
+        return load(id, Actor.require().can(Permission.TASKS_MANAGE) ? "true" : "(t.created_by = ctx_user() or t.assignee_id = ctx_user())");
+    }
+
+    /** Quem vê mas não pode agir recebe uma explicação; quem não vê, "não encontrado". */
+    private Task load(UUID id, String rule) {
+        var task = db.sql("select t.* from task t where t.id = :id and " + rule + " for update").param("id", id).query((rs, i) -> new Task(
+                rs.getObject("id", UUID.class), rs.getString("title"), Status.valueOf(rs.getString("status")), rs.getObject("due_on", LocalDate.class),
+                Recurrence.valueOf(rs.getString("recurrence")), rs.getInt("recurrence_day"), rs.getBoolean("approval"), rs.getString("decision"),
+                rs.getObject("assignee_id", UUID.class), (UUID[]) rs.getArray("participants").getArray(), rs.getObject("employee_id", UUID.class),
+                rs.getObject("process_id", UUID.class), rs.getObject("created_by", UUID.class))).optional();
+        if (task.isEmpty() && db.sql("select exists (select 1 from task t where t.id = :id and " + visible() + ")").param("id", id).query(Boolean.class).single())
+            throw ApiException.forbidden("Só quem criou ou é responsável pode fazer isso.");
+        return task.orElseThrow(ApiException::notFound);
+    }
+
+    private void assertPeople(UUID assignee, List<UUID> participants) {
+        var users = new ArrayList<UUID>();
+        if (assignee != null) users.add(assignee);
+        if (participants != null) users.addAll(participants);
+        long wanted = users.stream().distinct().count();
+        if (wanted > 0 && db.sql("""
+                select count(*) from membership m join role r on r.id = m.role_id
+                where m.user_id = any(:users) and m.status <> 'DISABLED' and 'TASKS_USE' = any(r.permissions)""")
+                .param("users", users.toArray(UUID[]::new)).query(Long.class).single() != wanted) throw ApiException.invalid("Escolha pessoas com acesso às tarefas.");
+    }
+
+    void assertEmployee(UUID id) {
+        if (id == null) return;
+        if (!Actor.require().can(Permission.PEOPLE_VIEW) || db.sql("select 1 from employee e where e.id = :id" + PeopleFilter.scope())
+                .params(PeopleFilter.scopeParams()).param("id", id).query(Integer.class).optional().isEmpty()) throw ApiException.invalid("Colaborador não encontrado.");
+    }
+
+    private String name(UUID userId) {
+        return db.sql("select display_name from membership where user_id = :id").param("id", userId).query(String.class).single();
+    }
+
+    private Map<String, Object> params(Draft d, Recurrence recurrence) {
+        var p = new HashMap<String, Object>();
+        p.put("title", d.title().trim());
+        p.put("description", d.description() == null ? "" : d.description().trim());
+        p.put("priority", (d.priority() == null ? Priority.NORMAL : d.priority()).name());
+        p.put("due", d.dueOn() == null ? null : d.dueOn().toString());
+        p.put("recurrence", recurrence.name());
+        p.put("assignee", text(d.assigneeId()));
+        p.put("participants", d.participants() == null ? new UUID[0] : d.participants().stream().distinct().toArray(UUID[]::new));
+        p.put("items", json.writeValueAsString(d.items() == null ? List.of() : d.items()));
+        p.put("employee", text(d.employeeId()));
+        return p;
+    }
+
+    private void event(UUID task, String kind, String body) {
+        db.sql("insert into task_event (tenant_id, task_id, actor_id, kind, body) values (ctx_tenant(), :task, ctx_user(), :kind, :body)")
+                .param("task", task).param("kind", kind).param("body", body).update();
+    }
+
+    private static String text(UUID id) { return id == null ? null : id.toString(); }
+}

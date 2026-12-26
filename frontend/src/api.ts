@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from './ui'
 
 export type Permission =
-  | 'PEOPLE_VIEW' | 'PEOPLE_EDIT' | 'PEOPLE_RESOLVE' | 'PEOPLE_SENSITIVE' | 'SOURCES_VIEW' | 'SOURCES_MANAGE' | 'IMPORTS_RUN' | 'REPORTS_EXPORT' | 'VIEWS_SHARE'
+  | 'PEOPLE_VIEW' | 'PEOPLE_EDIT' | 'PEOPLE_RESOLVE' | 'PEOPLE_SENSITIVE' | 'SOURCES_VIEW' | 'SOURCES_MANAGE' | 'IMPORTS_RUN' | 'REPORTS_EXPORT' | 'VIEWS_SHARE' | 'TASKS_USE' | 'TASKS_MANAGE'
   | 'ORG_MANAGE' | 'USERS_VIEW' | 'USERS_MANAGE' | 'ROLES_MANAGE' | 'COMPANY_MANAGE' | 'AUDIT_VIEW'
 
 export interface Session {

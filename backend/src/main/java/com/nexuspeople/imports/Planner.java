@@ -16,6 +16,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -24,6 +25,8 @@ import java.util.UUID;
  */
 @Component
 class Planner {
+    private static final Set<String> PLAIN_STATUS = Set.of("ativo", "afastado", "desligado");
+
     private final JdbcClient db;
     private final EmployeeHub hub;
 
@@ -97,7 +100,7 @@ class Planner {
                 line.fail(field.label + ": \"" + text + "\" não corresponde a nada no NEXUS PEOPLE.");
                 return;
             }
-            if (chosen != null || field.type == EmployeeField.Type.STATUS) line.transformations.put(field, "Na planilha: " + text);
+            if (chosen != null || field.type == EmployeeField.Type.STATUS && !PLAIN_STATUS.contains(Text.key(text))) line.transformations.put(field, "Na planilha: " + text);
         } else if (!text.isEmpty()) {
             value = Cells.convert(field, text, options.dateOrder());
             if (!field.sensitive && !value.isEmpty() && !value.equals(text) && !text.equals(brazilian(value))) line.transformations.put(field, "Na planilha: " + text);

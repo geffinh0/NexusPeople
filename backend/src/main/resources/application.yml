@@ -14,6 +14,7 @@ spring:
     # Mantém o arquivo em memória: planilhas de pessoal não passam em claro pelo disco.
     file-size-threshold: 11MB
   jackson:
+    deserialization.fail-on-null-for-primitives: false # campo booleano ausente vale falso
     deserialization.fail-on-unknown-properties: true
 server:
   port: ${PORT:8080}

@@ -4,6 +4,7 @@ import { Link, useParams } from 'react-router'
 import { api, useApi, useCan, useSave, type Person, type PersonField, type Source } from '../api'
 import { ago, formatDateTime, formatValue, METHOD, STATUS } from '../format'
 import { Button, Dialog, ErrorNote, Input, Loaded, PageHead, Select, SourceTag, Status } from '../ui'
+import { PersonWork } from './Tasks'
 import { SourceSelect, toApi, ValueInput } from './People'
 
 type Revealed = Record<string, Record<string, string>>
@@ -66,6 +67,7 @@ function Detail({ person }: { person: Person }) {
           })}
         </section>
         <div>
+          {can('TASKS_USE') && <PersonWork person={{ id: person.id, name: person.fullName }} />}
           <section className="panel">
             <h2>Matrículas nos sistemas</h2>
             {person.externalIds.length === 0 && <p className="muted">Nenhum sistema ligado a este cadastro.</p>}

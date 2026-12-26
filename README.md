@@ -7,6 +7,7 @@ Camada que conecta os sistemas de RH que a empresa já usa. Visão, módulos e f
 - Fase 1, Fundação: autenticação, empresas isoladas, usuários e perfis, estrutura, fontes de dados, base do Data Hub (origem de cada dado, divergências, fonte oficial) e auditoria.
 - Fase 2, Importação: planilhas CSV e XLSX com reconhecimento de colunas, tradução de valores, prévia linha a linha, detecção de duplicidades, mapeamento guardado por fonte e histórico.
 - Fase 3, Dashboard e análises: painel com indicadores do quadro, filtros e período, painéis próprios e compartilhados, e relatórios com exportação em CSV, XLSX e PDF (pela impressão). Absenteísmo, férias e horas extras dependem de dados que as fontes ainda não enviam.
+- Fase 4, Central operacional: tarefas com prazo, subtarefas, participantes, comentários e repetição; processos a partir de modelos, com aprovações; calendário e avisos dentro da plataforma. Anexar documentos fica para a gestão documental.
 
 A [Fase 0](docs/fase-0-levantamento.md) precisa ser preenchida com quem opera o RH.
 

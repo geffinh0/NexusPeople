@@ -20,11 +20,11 @@ public class RoleTemplates {
     private static final List<Template> TEMPLATES = List.of(
             new Template(ADMIN, "Acesso completo à empresa.", EnumSet.allOf(Permission.class)),
             new Template("RH", "Gestão de pessoas e da estrutura da empresa.",
-                    EnumSet.of(PEOPLE_VIEW, PEOPLE_EDIT, PEOPLE_RESOLVE, PEOPLE_SENSITIVE, SOURCES_VIEW, IMPORTS_RUN, REPORTS_EXPORT, VIEWS_SHARE, ORG_MANAGE, USERS_VIEW)),
+                    EnumSet.of(PEOPLE_VIEW, PEOPLE_EDIT, PEOPLE_RESOLVE, PEOPLE_SENSITIVE, SOURCES_VIEW, IMPORTS_RUN, REPORTS_EXPORT, VIEWS_SHARE, TASKS_USE, TASKS_MANAGE, ORG_MANAGE, USERS_VIEW)),
             new Template("Departamento Pessoal", "Dados trabalhistas e fontes de dados.",
-                    EnumSet.of(PEOPLE_VIEW, PEOPLE_EDIT, PEOPLE_RESOLVE, PEOPLE_SENSITIVE, SOURCES_VIEW, SOURCES_MANAGE, IMPORTS_RUN, REPORTS_EXPORT, VIEWS_SHARE)),
-            new Template("Gestor", "Consulta à equipe. Combine com restrição por departamento ou unidade.", EnumSet.of(PEOPLE_VIEW)),
-            new Template("Analista", "Alimentação e atualização de cadastros.", EnumSet.of(PEOPLE_VIEW, PEOPLE_EDIT, SOURCES_VIEW)),
+                    EnumSet.of(PEOPLE_VIEW, PEOPLE_EDIT, PEOPLE_RESOLVE, PEOPLE_SENSITIVE, SOURCES_VIEW, SOURCES_MANAGE, IMPORTS_RUN, REPORTS_EXPORT, VIEWS_SHARE, TASKS_USE, TASKS_MANAGE)),
+            new Template("Gestor", "Consulta à equipe. Combine com restrição por departamento ou unidade.", EnumSet.of(PEOPLE_VIEW, TASKS_USE)),
+            new Template("Analista", "Alimentação e atualização de cadastros.", EnumSet.of(PEOPLE_VIEW, PEOPLE_EDIT, SOURCES_VIEW, TASKS_USE)),
             new Template("Auditor", "Consulta geral e trilha de auditoria.",
                     EnumSet.of(PEOPLE_VIEW, SOURCES_VIEW, USERS_VIEW, AUDIT_VIEW)),
             new Template("Consulta", "Somente leitura de colaboradores.", EnumSet.of(PEOPLE_VIEW)));

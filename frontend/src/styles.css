@@ -131,7 +131,7 @@ dialog h2 { font-size: 20px; }
 .attention li + li, .steps li + li, .feeds li + li { border-top: 1px solid #e8eeec; }
 .attention a, .steps a { display: block; padding: 14px 20px; text-decoration: none; color: var(--ink); }
 .attention a:hover, .steps a:hover { background: #f7faf9; }
-.attention span, .steps span { display: block; color: var(--ink-2); }
+.attention a > span, .steps a > span:not(.status) { display: block; color: var(--ink-2); }
 .attention b { color: var(--amber-ink); }
 .steps { counter-reset: s; }
 .steps li { counter-increment: s; }
@@ -182,6 +182,36 @@ dialog h2 { font-size: 20px; }
 .report-builder .checklist { display: flex; flex-wrap: wrap; gap: 0 20px; }
 .report-builder .checklist legend { margin-bottom: 4px; }
 .report-builder + section .page-head { margin-bottom: 8px; align-items: center; }
+
+/* Tarefas */
+textarea { resize: vertical; }
+.prose { white-space: pre-wrap; overflow-wrap: anywhere; }
+.panel > .prose + h2 { margin-top: 20px; }
+.sheet { margin: 0; display: grid; gap: 2px; }
+.sheet dt { color: var(--ink-2); font-size: 13px; margin-top: 12px; }
+.sheet dd { margin: 0; overflow-wrap: anywhere; }
+.sheet.wide { grid-template-columns: repeat(auto-fit, minmax(110px, max-content)); gap: 6px 16px; align-items: baseline; }
+.sheet.wide dt { margin: 0; }
+.sheet.wide div { display: contents; }
+.progress { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+progress { appearance: none; width: 90px; height: 6px; border: 0; border-radius: 3px; background: #d5dfdc; overflow: hidden; }
+progress::-webkit-progress-bar { background: #d5dfdc; } progress::-webkit-progress-value { background: var(--teal); } progress::-moz-progress-bar { background: var(--teal); }
+.calendar { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 1px; background: var(--line); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
+.calendar li { background: var(--surface); min-height: 104px; padding: 8px; display: grid; gap: 3px; align-content: start; min-width: 0; }
+.calendar .weekday { min-height: 0; font-size: 13px; color: var(--ink-2); }
+.calendar time { font-size: 13px; color: var(--ink-2); }
+.calendar .today time { color: #fff; background: var(--teal); border-radius: 4px; padding: 0 6px; justify-self: start; font-weight: 600; }
+.calendar a { font-size: 13px; color: var(--ink); background: var(--mist); border-radius: 4px; padding: 1px 6px; text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.calendar a.late { background: var(--amber-bg); color: var(--amber-ink); } .calendar a.done { background: #eef1f0; color: var(--ink-2); text-decoration: line-through; }
+.calendar a:hover { text-decoration: underline; }
+.step-editor { display: grid; gap: 14px; margin: 10px 0 12px; }
+.step-editor li { display: grid; gap: 8px; border-left: 2px solid #b9c8c4; padding-left: 14px; }
+form > h3 { margin-top: 24px; }
+form > details { margin-top: 16px; }
+.choices { margin-top: 4px; border: 1px solid var(--line); border-radius: 6px; }
+.badge { float: right; background: var(--amber); color: var(--petrol); border-radius: 10px; padding: 0 8px; font-size: 13px; font-weight: 600; }
+.notices .read b { font-weight: 400; color: var(--ink-2); } .notices b { color: var(--ink); }
+.steps .status { margin-left: 6px; }
 
 /* Colaborador */
 .split { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(280px, 1fr); gap: 20px; align-items: start; }
@@ -286,6 +316,9 @@ td .actions .btn { margin-block: 0; min-height: 32px; padding-block: 4px; }
   .feeds li { grid-template-columns: 1fr 1fr; }
   .table-wrap:not(.narrow) table { min-width: 720px; }
   .headline .headline-main { flex-basis: 100%; }
+  .calendar { display: block; background: none; border: 0; }
+  .calendar li { min-height: 0; border: 1px solid var(--line); border-radius: 6px; margin-bottom: 8px; }
+  .calendar .weekday, .calendar .free { display: none; }
   .confirm-bar { position: static; display: grid; }
   .structure { grid-template-columns: minmax(0, 1fr); }
   .inline { grid-template-columns: 1fr 80px; }

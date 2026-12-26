@@ -5,6 +5,7 @@ import { api, useApi, useCan, useSave, useSession, useStructure, type Source } f
 import { BarList, ChartCard, TimeChart } from '../charts'
 import { ago, formatDate, METHOD, plural } from '../format'
 import { Button, Dialog, ErrorNote, Input, Loaded, PageHead, Select, SourceTag } from '../ui'
+import { MyWork } from './Tasks'
 
 interface Counts { active: number; onLeave: number; terminated: number; conflicts: number; incomplete: number }
 interface Movement { first: string; last: string; opening: number; closing: number; hires: number; terminations: number; turnover: number | null }
@@ -16,7 +17,7 @@ export interface View<D> { id: string; name: string; shared: boolean; mine: bool
 
 const TEAL = '#00897b', ORANGE = '#c8691c'
 const PERIODS: [string, string][] = [['12', 'Últimos 12 meses'], ['24', 'Últimos 24 meses'], ['year', 'Este ano'], ['last-year', 'Ano passado'], ['custom', 'Escolher meses']]
-const DEFAULT: Definition = { widgets: ['people', 'attention', 'movement', 'headcount', 'byDepartment', 'turnover', 'sources'], period: '12' }
+const DEFAULT: Definition = { widgets: ['people', 'work', 'attention', 'movement', 'headcount', 'byDepartment', 'turnover', 'sources'], period: '12' }
 
 const percent = (v: number) => v.toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + '%'
 const reais = (v: number) => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL', maximumFractionDigits: 0 })
@@ -42,6 +43,7 @@ const groupBars = (c: Context, dimension: keyof Analytics['groups'], param: stri
 
 const WIDGETS: Record<string, Widget> = {
   people: { title: 'Números do quadro', wide: true, render: (c) => <Headline {...c} /> },
+  work: { title: 'Meu trabalho', wide: true, allowed: (can) => can('TASKS_USE'), render: () => <MyWork /> },
   attention: { title: 'Precisa de atenção', wide: true, render: (c) => <Attention {...c} /> },
   movement: {
     title: 'Admissões e desligamentos',

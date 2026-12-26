@@ -42,6 +42,7 @@ class CompanyFactory {
                 insert into data_source (tenant_id, name, category, method, builtin, notes)
                 values (:id, 'Cadastro manual', 'HR', 'MANUAL', true, 'Informações digitadas diretamente no NEXUS PEOPLE.')""")
                 .param("id", id).update();
+        db.sql("select seed_process_templates(:id)").param("id", id).query().listOfRows();
         UUID role = db.sql("select id from role where name = :name").param("name", RoleTemplates.ADMIN).query(UUID.class).single();
         String token = invitations.invite(id, adminEmail, adminName, role, new UUID[0], new UUID[0]);
         audit.write(id, actor.userId(), actor.name(), "COMPANY_CREATED", "COMPANY", id, Map.of("name", name));
