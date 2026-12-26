@@ -2,7 +2,8 @@ import sys; sys.path.insert(0,'.'); from base import *
 from bpy_extras.object_utils import world_to_camera_view
 q=sys.argv[1]; alta=q=='alta'
 camada=sys.argv[2] if len(sys.argv)>2 else 'tudo'
-s=novo(*((700,840) if camada=='fundo' else (1350,1620) if alta else (450,540)),72 if alta else 28)
+larga=camada=='larga'
+s=novo(*((2000,600) if alta else (640,192)) if larga else ((700,840) if camada=='fundo' else (1350,1620) if alta else (450,540)),72 if alta else 28)
 random.seed(11); R=random.uniform
 def suave(l):
     for o in l:
@@ -59,7 +60,7 @@ def orvalho(o,n):
         g=gota.copy(); s.collection.objects.link(g); e=.0011+.0034*random.random()**3; q=x.normal.to_track_quat('Z','Y'); g.matrix_world=o.matrix_world@Matrix.LocRotScale(p,q,Vector((e,e*R(.85,1.15),e*.55)))
 bpy.context.view_layer.update()
 for o in herois: orvalho(o,420)
-camera((-.05,-1.75,.86),(.0,.35,.80),50,1.72,1.6)
+camera((-.62,-1.75,.92),(-.50,.35,.86),42,1.78,1.6) if larga else camera((-.05,-1.75,.86),(.0,.35,.80),50,1.72,1.6)
 plantas=('calathea','anthurium','fern','pachira','shrub','Sphere','Plane')
 if camada=='frente':
     s.render.film_transparent=True

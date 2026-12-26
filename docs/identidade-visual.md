@@ -14,7 +14,7 @@ Definidas como variáveis em `frontend/src/styles.css`, com tema escuro (padrão
 
 | Onde | O que mostra |
 |---|---|
-| Visão geral | Um ramo por departamento e uma folha por pessoa (ou o grupo que a legenda disser). Folha dourada: admissão no período. Clicar abre a lista. |
+| Visão geral | A mesma estufa, em formato largo, com os números de hoje por cima. O detalhe fica nos gráficos abaixo. |
 | Integrações | Uma faixa por fonte até o cadastro, mais larga quanto mais pessoas traz. Só a fonte em dia corre; pausada, vazia ou desatualizada fica tracejada. |
 | Entrada | Estufa à noite, sem dado. |
 

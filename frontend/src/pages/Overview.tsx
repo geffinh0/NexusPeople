@@ -1,4 +1,4 @@
-import { useMemo, useState, type CSSProperties, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { useForm } from 'react-hook-form'
 import { Link, useSearchParams } from 'react-router'
 import { api, useApi, useCan, useSave, useSession, useStructure, type Source } from '../api'
@@ -44,7 +44,7 @@ const groupBars = (c: Context, dimension: keyof Analytics['groups'], param: stri
 )
 
 const WIDGETS: Record<string, Widget> = {
-  people: { title: 'Números do quadro', wide: true, render: (c) => <Canopy {...c} /> },
+  people: { title: 'Números do quadro', wide: true, render: (c) => <Hero {...c} /> },
   work: { title: 'Meu trabalho', wide: true, allowed: (can) => can('TASKS_USE'), render: () => <MyWork /> },
   attention: { title: 'Precisa de atenção', wide: true, render: (c) => <Attention {...c} /> },
   movement: {
@@ -184,50 +184,10 @@ export function SaveView<D>({ kind, title, view, definition, onClose, onSaved }:
   )
 }
 
-const WIDTH = 640
-/** Um ramo com `count` folhas, alternadas dos dois lados; as primeiras `fresh` saem à parte, em outra cor. */
-function leaves(from: number, to: number, step: number) {
-  let d = ''
-  for (let i = from; i < to; i++) {
-    const x = 6 + (i + .5) * step, side = i % 2 ? 1 : -1, l = Math.min(15, step * 2.1), tipX = x + l * .72, tipY = 17 + side * l * .78, w = l * .3
-    d += `M${x.toFixed(1)} 17Q${(x + l * .12 - w * .2).toFixed(1)} ${(17 + side * (l * .4 + w * .6)).toFixed(1)} ${tipX.toFixed(1)} ${tipY.toFixed(1)}Q${(x + l * .62 + w * .5).toFixed(1)} ${(17 + side * l * .18).toFixed(1)} ${x.toFixed(1)} 17Z`
-  }
-  return d
-}
-
-/** O quadro como ramos: um por departamento, com uma folha para cada pessoa. */
-function Canopy(c: Context) {
-  const groups = c.analytics.groups.DEPARTMENT.filter((g) => g.closing > 0), key = JSON.stringify(groups)
-  // Com muitos departamentos, os menores formam um ramo só.
-  const branches = useMemo(() => {
-    const shown = groups.slice(0, groups.length > 12 ? 11 : 12), rest = groups.slice(shown.length)
-    return [...shown.map((g) => ({ id: g.id ?? '-', name: g.name ?? 'Não informado', people: g.closing, hires: g.hires })), ...(rest.length ? [{ id: '+', name: `Outros ${rest.length}`, people: rest.reduce((s, g) => s + g.closing, 0), hires: rest.reduce((s, g) => s + g.hires, 0) }] : [])]
-  }, [key])
-  const most = Math.max(1, ...branches.map((b) => b.people)), unit = Math.ceil(most / 90), step = Math.min(15, (WIDTH - 24) / Math.ceil(most / unit))
-  const to = (id: string) => c.people({ ...(id === '-' || id === '+' ? {} : { department: id }), onDate: c.analytics.total.last })
-  return (
-    <div className="canopy">
-      <Headline {...c} />
-      {branches.length > 0 && <div>
-        <ul className="branches">
-          {branches.map((b, i) => {
-            const total = Math.ceil(b.people / unit), fresh = Math.min(total, Math.round(b.hires / unit))
-            return (
-              <li key={b.id} style={{ '--i': i } as CSSProperties}><Link to={to(b.id)}>
-                <span>{b.name}</span>
-                <svg viewBox={`0 0 ${WIDTH} 34`} aria-hidden="true"><path className="stem" d={`M0 17H${(6 + total * step + 4).toFixed(1)}`} /><path d={leaves(0, total - fresh, step)} /><path className="fresh" d={leaves(total - fresh, total, step)} /></svg>
-                <strong>{b.people.toLocaleString('pt-BR')}</strong>
-              </Link></li>
-            )
-          })}
-        </ul>
-        <p className="caption">Cada folha é {unit === 1 ? 'uma pessoa' : `um grupo de ${unit} pessoas`}. <span className="nowrap"><i />Admissões no período.</span></p>
-      </div>}
-    </div>
-  )
-}
-
 type Scope = Pick<Context, 'definition' | 'people'>
+/** Abertura do painel: a mesma estufa da entrada, com o quadro de hoje. */
+const Hero = (c: Context) => <div className="hero"><img className="no-print" src="/imagens/estufa-larga.webp" alt="" /><Headline {...c} /></div>
+
 const useCounts = (d: Definition) => useApi<Counts>('/overview?' + query({ department: d.department, unit: d.unit }))
 
 function Headline({ definition, people }: Scope) {
