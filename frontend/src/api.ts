@@ -43,6 +43,7 @@ export interface Person {
   placements: { startsOn: string | null; department: string | null; unit: string | null; position: string | null; costCenter: string | null }[]
   /** Fontes que já informaram esta pessoa e não a trouxeram no último arquivo completo. */
   absentFrom: string[]
+  scheduled: { id: string; effectiveOn: string; items: { label: string; display: string | null }[]; reason: string | null; status: 'PENDING' | 'FAILED'; message: string | null; actor: string | null }[]
   createdAt: string; updatedAt: string; anonymizedAt: string | null
 }
 

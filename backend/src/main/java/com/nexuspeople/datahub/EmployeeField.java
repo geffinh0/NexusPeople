@@ -64,6 +64,19 @@ public enum EmployeeField {
         };
     }
 
+    /** O que costuma mudar em data marcada: lotação, salário, benefícios, jornada e gestor. */
+    public boolean schedulable() {
+        return type == Type.REFERENCE || compensation() || this == WORK_SCHEDULE || this == MANAGER;
+    }
+
+    /** Salário e benefícios, com histórico próprio. */
+    public boolean compensation() {
+        return switch (this) {
+            case SALARY, TRANSPORT_VOUCHER, MEAL_VOUCHER, HEALTH_PLAN -> true;
+            default -> false;
+        };
+    }
+
     /** Forma de comparar nomes: sem acentos nem diferença de maiúsculas. Equivale a search_key no banco. */
     public static String plain(String raw) {
         return Normalizer.normalize(raw.strip(), Normalizer.Form.NFD).replaceAll("\\p{M}", "").toLowerCase(Locale.ROOT);

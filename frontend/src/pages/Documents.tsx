@@ -6,7 +6,7 @@ import { api, download, useApi, useCan, useSave, useStructure, type StructureKin
 import { ago, formatDate, formatDateTime, plural } from '../format'
 import { Button, Dialog, Empty, ErrorNote, Field, Input, Loaded, PageHead, Select, Status } from '../ui'
 
-export interface DocumentCategory { id: string; name: string; restricted: boolean; required: boolean; retentionYears: number | null; active: boolean }
+export interface DocumentCategory { id: string; name: string; restricted: boolean; required: boolean; perLink: boolean; retentionYears: number | null; active: boolean }
 interface Doc {
   id: string; categoryId: string; category: string; restricted: boolean; title: string; expiresOn: string | null; expired: boolean; externalUrl: string | null; file: string | null; size: number | null
   versions: number; employeeId: string | null; employee: string | null; processId: string | null; process: string | null; author: string | null; updatedAt: string; canEdit: boolean
@@ -223,8 +223,8 @@ export function DocumentCategories() {
 }
 
 function CategoryForm({ category: c, onClose }: { category?: DocumentCategory; onClose: () => void }) {
-  const form = useForm({ defaultValues: { name: c?.name ?? '', restricted: c?.restricted ?? false, required: c?.required ?? false, retentionYears: c?.retentionYears?.toString() ?? '', active: c?.active ?? true } })
-  const save = useSave((v: { name: string; restricted: boolean; required: boolean; retentionYears: string; active: boolean }) =>
+  const form = useForm({ defaultValues: { name: c?.name ?? '', restricted: c?.restricted ?? false, required: c?.required ?? false, perLink: c?.perLink ?? false, retentionYears: c?.retentionYears?.toString() ?? '', active: c?.active ?? true } })
+  const save = useSave((v: { name: string; restricted: boolean; required: boolean; perLink: boolean; retentionYears: string; active: boolean }) =>
     api(c ? 'PUT' : 'POST', '/document-categories' + (c ? '/' + c.id : ''), { ...v, retentionYears: v.retentionYears === '' ? null : Number(v.retentionYears) }), 'Categoria salva.', onClose)
   return (
     <Dialog title={c ? 'Editar categoria' : 'Nova categoria'} onClose={onClose}>
@@ -232,6 +232,7 @@ function CategoryForm({ category: c, onClose }: { category?: DocumentCategory; o
         <Input label="Nome" required maxLength={80} {...form.register('name')} />
         <label className="toggle"><input type="checkbox" {...form.register('restricted')} />Restrita, como atestados e exames</label>
         <label className="toggle"><input type="checkbox" {...form.register('required')} />Obrigatória para todo o quadro</label>
+        <label className="toggle"><input type="checkbox" {...form.register('perLink')} />Pedir de novo a quem volta à empresa, como o contrato</label>
         <Input label="Anos de guarda após a saída" type="number" min={0} max={100} hint="Em branco, vale o prazo da empresa. O maior prazo entre os documentos segura o cadastro." {...form.register('retentionYears')} />
         <label className="toggle"><input type="checkbox" {...form.register('active')} />Em uso</label>
         <ErrorNote error={save.error} />

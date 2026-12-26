@@ -223,7 +223,7 @@ export function Deadlines() {
           return list.length === 0 ? <Empty title="Nada vence nesse período"><p>As datas vêm do cadastro, das planilhas importadas ou do cálculo pela admissão.</p></Empty> : (
             <div className="table-wrap"><table>
               <thead><tr><th>Data</th><th>Assunto</th><th>Colaborador</th><th>Departamento</th></tr></thead>
-              <tbody>{list.map((d) => <tr key={d.id + d.field}><td className={d.date < today() ? 'late nowrap' : 'nowrap'}>{formatDate(d.date)}{d.date < today() && <small className="late">Vencido</small>}</td><td>{d.label}{d.calculated && <small>Calculado pela admissão{d.field === 'VACATION_LIMIT' && '. Confira se já tirou férias'}</small>}</td><td><Link to={'/pessoas/' + d.id}><b>{d.fullName}</b></Link></td><td>{d.department ?? '—'}</td></tr>)}</tbody>
+              <tbody>{list.map((d) => <tr key={d.id + d.field}><td className={d.date < today() ? 'late nowrap' : 'nowrap'}>{formatDate(d.date)}{d.date < today() && <small className="late">Vencido</small>}</td><td>{d.label}{d.calculated && <small>Calculado pela admissão{d.field === 'VACATION_LIMIT' && ' e pelas férias registradas'}</small>}</td><td><Link to={'/pessoas/' + d.id}><b>{d.fullName}</b></Link></td><td>{d.department ?? '—'}</td></tr>)}</tbody>
             </table></div>
           )
         }}

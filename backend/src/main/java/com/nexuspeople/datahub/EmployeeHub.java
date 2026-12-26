@@ -200,6 +200,11 @@ public class EmployeeHub {
         db.sql("select set_config('nexus.effective_on', :day, true)").param("day", day.toString()).query().listOfRows();
     }
 
+    /** Por que os dados desta transação mudaram, para o histórico: promoção, dissídio, correção. */
+    public void because(String reason) {
+        db.sql("select set_config('nexus.change_reason', :reason, true)").param("reason", reason).query().listOfRows();
+    }
+
     /**
      * Junta dois cadastros da mesma pessoa. O que fica mantém o que já sabia; do outro vêm só as informações que faltavam
      * em cada fonte, além das matrículas, tarefas, processos e histórico.

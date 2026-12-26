@@ -2,6 +2,7 @@ package com.nexuspeople.privacy;
 
 import com.nexuspeople.access.Actor;
 import com.nexuspeople.access.Permission;
+import com.nexuspeople.datahub.AbsenceController;
 import com.nexuspeople.datahub.EmployeeField;
 import com.nexuspeople.datahub.EmployeeHub;
 import com.nexuspeople.datahub.PeopleFilter;
@@ -53,10 +54,12 @@ public class PrivacyController {
 
     private final JdbcClient db;
     private final EmployeeHub hub;
+    private final AbsenceController absences;
     private final Audit audit;
     private final Notifications notifications;
 
-    PrivacyController(JdbcClient db, EmployeeHub hub, Audit audit, Notifications notifications) {
+    PrivacyController(JdbcClient db, EmployeeHub hub, AbsenceController absences, Audit audit, Notifications notifications) {
+        this.absences = absences;
         this.db = db;
         this.hub = hub;
         this.audit = audit;
@@ -142,6 +145,8 @@ public class PrivacyController {
         var result = row("gerado em", java.time.OffsetDateTime.now().toString(), "dados", data, "histórico", changes,
                 "matrículas", list("select s.name as fonte, x.external_id as matrícula from employee_external_id x join data_source s on s.id = x.source_id where x.employee_id = :id order by 1, 2", id),
                 "vínculos anteriores", list("select hired_on::text as admissão, terminated_on::text as desligamento from employee_period where employee_id = :id order by 1", id),
+                "férias", list("select number as período, starts_on::text as início, days as dias, sold_days as \"dias vendidos\" from vacation where employee_id = :id order by starts_on", id),
+                "afastamentos", absences.exportLeaves(id),
                 "documentos", list("select c.name as categoria, d.title as título, (select string_agg(v.file_name, ', ' order by v.number) from document_version v where v.document_id = d.id) as arquivos, d.external_url as endereço, d.created_at::text as \"incluído em\", d.expires_on::text as validade from document d join document_category c on c.id = d.category_id where d.employee_id = :id order by d.created_at", id),
                 "processos", list("select name as processo, started_at::text as \"iniciado em\", finished_at::text as \"encerrado em\", fields::text as informações, (select string_agg(c.body, E'\\n' order by c.id) from process_comment c where c.process_id = process.id) as conversa from process where employee_id = :id order by started_at", id),
                 "tarefas", list("select title as tarefa, description as descrição, (select string_agg(i ->> 'text', E'\\n') from jsonb_array_elements(items) i) as \"lista de itens\", (select string_agg(v.body, E'\\n' order by v.id) from task_event v where v.task_id = task.id and v.kind in ('COMMENT', 'APPROVED', 'REJECTED') and v.body <> '') as conversa, created_at::text as \"criada em\", finished_at::text as \"concluída em\" from task where employee_id = :id order by created_at", id),

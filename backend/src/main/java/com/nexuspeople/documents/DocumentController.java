@@ -44,8 +44,8 @@ import java.util.UUID;
 public class DocumentController {
     static final int PAGE_SIZE = 50;
 
-    record Category(UUID id, String name, boolean restricted, boolean required, Integer retentionYears, boolean active) {}
-    record CategoryInput(@NotBlank(message = "Informe o nome.") @Size(max = 80) String name, boolean restricted, boolean required,
+    record Category(UUID id, String name, boolean restricted, boolean required, boolean perLink, Integer retentionYears, boolean active) {}
+    record CategoryInput(@NotBlank(message = "Informe o nome.") @Size(max = 80) String name, boolean restricted, boolean required, Boolean perLink,
                          @Min(0) @Max(100) Integer retentionYears, boolean active) {}
     /** @param file nome do arquivo mais recente; nulo quando só há um endereço externo */
     record Row(UUID id, UUID categoryId, String category, boolean restricted, String title, LocalDate expiresOn, boolean expired, String externalUrl, String file, Long size,
@@ -178,7 +178,8 @@ public class DocumentController {
         return " from employee e left join department dp on dp.id = e.department_id join document_category c on c.required and c.active"
                 + (Actor.require().can(Permission.DOCUMENTS_RESTRICTED) ? "" : " and not c.restricted");
     }
-    private static final String MISSING = " and not exists (select 1 from document d where d.employee_id = e.id and d.category_id = c.id and (d.expires_on is null or d.expires_on >= brazil_today()))";
+    private static final String MISSING = " and not exists (select 1 from document d where d.employee_id = e.id and d.category_id = c.id and (d.expires_on is null or d.expires_on >= brazil_today())"
+            + " and (not c.per_link or (d.created_at at time zone 'America/Sao_Paulo')::date > coalesce((select max(l.terminated_on) from employee_period l where l.employee_id = e.id), '-infinity')))"; // quem voltou assina outro contrato
 
     @GetMapping("/api/documents/summary")
     @PreAuthorize("hasAuthority('DOCUMENTS_VIEW') and hasAuthority('PEOPLE_VIEW')")
@@ -294,21 +295,21 @@ public class DocumentController {
     @PreAuthorize("hasAnyAuthority('DOCUMENTS_VIEW', 'DOCUMENTS_ATTACH', 'DOCUMENTS_MANAGE', 'TASKS_USE', 'RECRUITING_MANAGE')")
     @Transactional(readOnly = true)
     public List<Category> categories() {
-        return db.sql("select id, name, restricted, required, retention_years, active from document_category order by active desc, lower(name)").query(Category.class).list();
+        return db.sql("select id, name, restricted, required, per_link, retention_years, active from document_category order by active desc, lower(name)").query(Category.class).list();
     }
 
     @PostMapping("/api/document-categories")
     @PreAuthorize("hasAuthority('DOCUMENTS_MANAGE')")
     @ResponseStatus(HttpStatus.CREATED)
     public Created addCategory(@Valid @RequestBody CategoryInput body) {
-        return new Created(saveCategory("insert into document_category (tenant_id, name, restricted, required, retention_years, active) values (ctx_tenant(), :name, :restricted, :required, :years, :active) returning id", null, body));
+        return new Created(saveCategory("insert into document_category (tenant_id, name, restricted, required, per_link, retention_years, active) values (ctx_tenant(), :name, :restricted, :required, coalesce(cast(:link as boolean), false), :years, :active) returning id", null, body));
     }
 
     @PutMapping("/api/document-categories/{id}")
     @PreAuthorize("hasAuthority('DOCUMENTS_MANAGE')")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void changeCategory(@PathVariable UUID id, @Valid @RequestBody CategoryInput body) {
-        saveCategory("update document_category set name = :name, restricted = :restricted, required = :required, retention_years = :years, active = :active where id = :id returning id", id, body);
+        saveCategory("update document_category set name = :name, restricted = :restricted, required = :required, per_link = coalesce(cast(:link as boolean), per_link), retention_years = :years, active = :active where id = :id returning id", id, body);
     }
 
     private UUID saveCategory(String sql, UUID id, CategoryInput body) {
@@ -317,8 +318,8 @@ public class DocumentController {
         // Abrir uma categoria restrita revela o que já está nela.
         if (id != null && !me.can(Permission.DOCUMENTS_RESTRICTED) && db.sql("select restricted from document_category where id = :id").param("id", id).query(Boolean.class).optional().orElse(false))
             throw ApiException.forbidden("Só quem vê documentos restritos pode alterar esta categoria.");
-        var before = id == null ? null : db.sql("select id, name, restricted, required, retention_years, active from document_category where id = :id").param("id", id).query(Category.class).optional().orElse(null);
-        UUID saved = db.sql(sql).param("id", id, java.sql.Types.OTHER).param("name", body.name().strip()).param("restricted", body.restricted()).param("required", body.required())
+        var before = id == null ? null : db.sql("select id, name, restricted, required, per_link, retention_years, active from document_category where id = :id").param("id", id).query(Category.class).optional().orElse(null);
+        UUID saved = db.sql(sql).param("id", id, java.sql.Types.OTHER).param("name", body.name().strip()).param("restricted", body.restricted()).param("required", body.required()).param("link", body.perLink(), java.sql.Types.BOOLEAN)
                 .param("years", body.retentionYears(), java.sql.Types.INTEGER).param("active", body.active()).query(UUID.class).optional().orElseThrow(ApiException::notFound);
         audit.record("DOCUMENT_CATEGORY_SAVED", "DOCUMENT_CATEGORY", saved, Map.of("name", body.name().strip(), "restricted", body.restricted(), "required", body.required(), "active", body.active(),
                 "retentionYears", (before == null || java.util.Objects.equals(before.retentionYears(), body.retentionYears()) ? "" : years(before.retentionYears()) + " → ") + years(body.retentionYears())));

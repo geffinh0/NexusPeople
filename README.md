@@ -13,6 +13,7 @@ Camada que conecta os sistemas de RH que a empresa já usa. Visão, módulos e f
 - Fase 6, Assistente: perguntas em português sobre quadro, turnover, tarefas, processos e integrações, respondidas com consultas feitas no acesso de quem pergunta. Propõe tarefas, que só existem se a pessoa confirmar. Vem desligado.
 - Fase 7, Expansão: só o que não depende de decisão comercial, como backup e instalação na tela inicial do celular (pelo navegador, com conexão). Conectores de fornecedores específicos, planos e cobrança seguem em aberto.
 - Documentos: arquivos cifrados, com versões, validade e categorias restritas ou obrigatórias, em pessoas, processos e candidatos.
+- Férias por período aquisitivo, afastamentos, histórico de salário e benefícios e mudanças marcadas para uma data futura.
 - Vagas e candidatos: etapas, currículo, mensagens por e-mail com textos prontos e contratação que cria o cadastro e inicia a admissão. O gestor incluído em uma vaga vê os candidatos dela, sem os contatos, e dá o parecer.
 - Regras da empresa: prazos calculados pela admissão, feriados locais, quem pede não aprova e prazos de guarda.
 - Privacidade (LGPD): pedidos de titulares, exportação dos dados de uma pessoa e anonimização depois do prazo.
@@ -90,8 +91,9 @@ Tema escuro ou claro e menos movimento ficam no rodapé do menu, por navegador. 
 - Importação: até 10 MB e 10 mil linhas por arquivo. O formato `.xls` antigo precisa ser salvo como `.xlsx`. O arquivo fica cifrado enquanto é rascunho (até 24 h) e é apagado ao concluir; reprocessar é enviar de novo, o que não duplica ninguém.
 - Uma pessoa com dois contratos ao mesmo tempo na mesma fonte ainda não é suportada: a importação aponta o caso em vez de adivinhar.
 - Feriados estaduais e municipais são cadastrados à mão, em Administração → Estrutura. Prazos já calculados não mudam quando um feriado é incluído; os contados da admissão ou do desligamento acompanham a mudança dessas datas.
-- Prazos calculados são um ponto de partida: o de férias cobre só o primeiro ciclo, e nenhum considera afastamentos ou convenção coletiva.
-- Uma mudança de lotação é registrada a partir do dia em que passa a valer; não há agendamento para o futuro. Na importação, ela vale do dia do envio. O histórico de lotação anterior a esta versão não existe: vale a lotação que estava no cadastro.
+- Prazos calculados são um ponto de partida e não consideram convenção coletiva. O de férias segue os períodos aquisitivos e as férias registradas; para quem tem mais de três anos de casa, marque no cadastro até qual período já foi quitado. Os afastamentos mudam a conta das férias, não a da experiência.
+- Faltas não são lidas do ponto: os dias de direito de um período (30, 24, 18 ou 12) são ajustados à mão. Os motivos de afastamento ficam cifrados e só aparecem para quem vê dados sensíveis.
+- Lotação, salário, benefícios, jornada e gestor aceitam data futura, uma pessoa por vez ou em lote; a mudança entra sozinha no dia, com o acesso de quem marcou, e avisa se não puder. Na importação, tudo vale do dia do envio. O histórico de lotação anterior a esta versão não existe: vale a lotação que estava no cadastro.
 - Juntar cadastros repetidos não pode ser desfeito.
 - Nova senha é por link de uso único: por e-mail, quando há servidor, ou gerado por quem administra. Não há segundo fator nem login corporativo. A base para o Microsoft 365 está pronta: veja o [roteiro](docs/login-microsoft-365.md).
 - Documentos: PDF, JPG, PNG, DOCX e XLSX de até 10 MB, sem antivírus. O conteúdo não é pesquisável.

@@ -101,7 +101,8 @@ public class MonthController {
 
     /**
      * Quem estava no quadro no fim do mês, no departamento de então e com o salário que valia: o último informado até aquele mês.
-     * Um valor que veio de uma folha importada vale desde a competência dela, não desde o dia da importação.
+     * Um valor que veio de uma folha importada vale desde a competência dela, não desde o dia da importação;
+     * e uma mudança registrada com data vale desde essa data.
      */
     private Payroll payroll(YearMonth month, YearMonth now) {
         var today = LocalDate.now(ZoneId.of("America/Sao_Paulo"));
@@ -116,7 +117,7 @@ public class MonthController {
         // Antes de tudo o último valor até o mês; na falta dele, o primeiro depois; por fim, o que está no cadastro.
         db.sql("""
                 select distinct on (employee_id) employee_id, value, month > :month as later from (
-                  select h.employee_id, h.value, h.id, coalesce(i.reference_month, date_trunc('month', h.at at time zone 'America/Sao_Paulo')::date) as month
+                  select h.employee_id, h.value, h.id, coalesce(i.reference_month, date_trunc('month', h.effective_on)::date, date_trunc('month', h.at at time zone 'America/Sao_Paulo')::date) as month
                   from employee_change h left join import_run i on i.id = h.import_id where h.field = 'SALARY' and h.applied and h.employee_id = any(:people)
                   union all select c.employee_id, c.value, 0, 'infinity' from employee_claim c where c.field = 'SALARY' and c.selected and c.employee_id = any(:people)) x
                 order by employee_id, month > :month, case when month <= :month then month end desc, case when month <= :month then id end desc, month, id""")

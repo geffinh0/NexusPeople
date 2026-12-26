@@ -295,6 +295,7 @@ form > .field-hint + .btn { margin-top: 8px; }
 .origins { margin: 16px 0; }
 .headline + .filters { margin-top: 20px; }
 .steps + .note, section + .note { margin-top: 20px; }
+.panel + .split { margin-top: 20px; }
 .prose { white-space: pre-wrap; overflow-wrap: anywhere; }
 .panel > .prose + h2 { margin-top: 20px; }
 .sheet { margin: 0; display: grid; gap: 2px; }

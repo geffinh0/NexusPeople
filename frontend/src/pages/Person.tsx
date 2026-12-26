@@ -5,9 +5,12 @@ import { Link, useParams } from 'react-router'
 import { api, useApi, useCan, useSave, type Permission, type Person, type PersonField, type Source } from '../api'
 import { ago, formatDate, formatDateTime, formatValue, METHOD, STATUS, statusTone, today } from '../format'
 import { Button, Dialog, ErrorNote, Input, Loaded, PageHead, Select, SourceTag, Status, toast } from '../ui'
+import { AbsencesPanel, PayPanel } from './Absences'
 import { DocumentsPanel } from './Documents'
 import { PersonWork } from './Tasks'
 import { FIELDS, PersonPicker, PLACEMENT, Reasons, SourceSelect, toApi, ValueInput } from './People'
+
+const PAY = ['SALARY', 'TRANSPORT_VOUCHER', 'MEAL_VOUCHER', 'HEALTH_PLAN']
 
 type Revealed = Record<string, Record<string, string>>
 
@@ -29,6 +32,7 @@ function Detail({ person }: { person: Person }) {
   const reveal = useSave(() => api<Revealed>('POST', `/people/${person.id}/sensitive`), undefined, setRevealed)
   const resolve = useSave((v: { field: string; sourceId: string }) => api('POST', `/people/${person.id}/fields/${v.field}/resolve`, { sourceId: v.sourceId }), 'Divergência resolvida.')
   const unlink = useSave((v: { sourceId: string; externalId: string }) => api('POST', `/people/${person.id}/external-ids/remove`, v), 'Matrícula desvinculada.')
+  const unschedule = useSave((change: string) => api('DELETE', `/people/${person.id}/scheduled/${change}`), 'Mudança retirada.')
   const sources = useApi<Source[]>('/sources', can('PEOPLE_EDIT'))
   const hasSensitive = person.fields.some((f) => f.sensitive && f.claims.length > 0)
   const conflicts = person.fields.filter((f) => f.conflict).length
@@ -46,8 +50,12 @@ function Detail({ person }: { person: Person }) {
       </PageHead>
       {gone && <p className="note">Cadastro anonimizado em {formatDateTime(person.anonymizedAt!)}. Ficaram só a situação, as datas e a lotação, para os números.</p>}
       {person.absentFrom.length > 0 && <p className="note note-warn">Não veio no último arquivo de {person.absentFrom.join(' e de ')}. Se saiu da empresa, registre o desligamento.</p>}
-      <ErrorNote error={reveal.error ?? resolve.error ?? unlink.error} />
+      <ErrorNote error={reveal.error ?? resolve.error ?? unlink.error ?? unschedule.error} />
       {conflicts > 0 && <p className="note note-warn">{conflicts === 1 ? 'Há um campo em que as fontes discordam.' : `Há ${conflicts} campos em que as fontes discordam.`} {can('PEOPLE_RESOLVE') ? 'Escolha abaixo o valor que vale.' : ''}</p>}
+      {person.scheduled.length > 0 && <section className="panel" aria-label="Mudanças marcadas"><h2>Mudanças marcadas</h2><ul className="history">{person.scheduled.map((s) => (
+        <li key={s.id}><p>{s.items.map((i) => <span key={i.label}><b>{i.label}</b> {i.display === null ? 'fica em branco' : formatValue(/^\d{4}-\d\d-\d\d$/.test(i.display) ? 'DATE' : STATUS[i.display] ? 'STATUS' : 'TEXT', i.display)} </span>)}</p>
+          <small className={s.status === 'FAILED' ? 'late' : ''}>{s.status === 'FAILED' ? `Não foi aplicada em ${formatDate(s.effectiveOn)}: ${s.message}` : `Vale a partir de ${formatDate(s.effectiveOn)}`}{s.reason && ` · ${s.reason}`} · {s.actor}</small>
+          {can('PEOPLE_EDIT') && <Button kind="quiet" onClick={() => (s.status === 'FAILED' || confirm('Retirar esta mudança? Ela não vai mais acontecer.')) && unschedule.mutate(s.id)}>{s.status === 'FAILED' ? 'Dispensar o aviso' : 'Retirar'}</Button>}</li>))}</ul></section>}
       <div className="split">
         <section aria-label="Dados" className="panel facts">
           {person.fields.filter((f) => all || !optional(f)).map((f) => {
@@ -57,7 +65,7 @@ function Detail({ person }: { person: Person }) {
               <div key={f.field} className={f.conflict ? 'fact conflict' : 'fact'}>
                 <h3>{f.label}</h3>
                 <div>
-                  {current ? <p className="value">{show(f, current)}</p> : f.calculated ? <><p className="value">{formatDate(f.calculated)}</p><p className="origin"><span>Calculado pela admissão; nenhuma fonte informou</span></p></> : <p className="value missing">Não informado</p>}
+                  {current ? <p className="value">{show(f, current)}</p> : f.calculated ? <><p className="value">{formatDate(f.calculated)}</p><p className="origin"><span>{f.field === 'VACATION_LIMIT' ? 'Calculado pela admissão e pelas férias registradas' : 'Calculado pela admissão; nenhuma fonte informou'}</span></p></> : <p className="value missing">Não informado</p>}
                   {current && <Origin claim={current} official={f.officialSourceId === current.sourceId} />}
                   {others.length > 0 && (
                     <ul className="claims">
@@ -80,6 +88,8 @@ function Detail({ person }: { person: Person }) {
         </section>
         <div>
           {can('TASKS_USE') && <PersonWork person={{ id: person.id, name: person.fullName }} />}
+          {!gone && <AbsencesPanel person={{ id: person.id, hiredOn: !!person.fields.find((f) => f.field === 'HIRED_ON')?.claims.length }} canEdit={can('PEOPLE_EDIT') && !['TERMINATED', 'WITHDRAWN'].includes(person.status)} />}
+          {!gone && can('PEOPLE_SENSITIVE') && <PayPanel id={person.id} />}
           {can('DOCUMENTS_VIEW') && <DocumentsPanel owner={{ employeeId: person.id }} of={person.fullName} canAdd={(can('DOCUMENTS_ATTACH') || can('DOCUMENTS_MANAGE')) && !gone} />}
           <section className="panel">
             <h2>Matrículas nos sistemas</h2>
@@ -132,12 +142,15 @@ function EditField({ person, field, sources, revealed, onClose, onSaved }: { per
     return field.type === 'MONEY' ? raw.replace('.', ',') : raw
   }
   const initial = (field.claims.find((c) => c.selected && sources.some((s) => s.id === c.sourceId && s.active))?.sourceId) ?? manual
-  const form = useForm({ defaultValues: { sourceId: initial, value: valueOf(initial), effectiveOn: today() } })
+  const form = useForm({ defaultValues: { sourceId: initial, value: valueOf(initial), effectiveOn: today(), reason: '' } })
   const placed = PLACEMENT.includes(field.field)
+  const pay = PAY.includes(field.field)
+  const dated = placed || pay || field.field === 'WORK_SCHEDULE' || field.field === 'MANAGER'
+  const future = dated && form.watch('effectiveOn') > today()
   const source = form.watch('sourceId')
   const hidden = field.sensitive && !revealed && field.claims.some((c) => c.sourceId === source)
-  const save = useSave((v: { sourceId: string; value: string; effectiveOn: string }) => api<{ kept: string[] }>('PUT', `/people/${person.id}/values`, { sourceId: v.sourceId, values: { [field.field]: toApi(field.field, v.value) }, effectiveOn: placed && v.effectiveOn !== today() ? v.effectiveOn : null }), undefined, ({ kept }) => {
-    toast(kept.length > 0 ? 'Registrado, mas continua valendo o valor de outra fonte.' : 'Informação registrada.')
+  const save = useSave((v: { sourceId: string; value: string; effectiveOn: string; reason: string }) => api<{ kept: string[]; scheduled: boolean }>('PUT', `/people/${person.id}/values`, { sourceId: v.sourceId, values: { [field.field]: toApi(field.field, v.value) }, effectiveOn: dated && v.effectiveOn !== today() ? v.effectiveOn : null, reason: v.reason || null }), undefined, ({ kept, scheduled }) => {
+    toast(scheduled ? 'Mudança marcada. Ela passa a valer sozinha no dia.' : kept.length > 0 ? 'Registrado, mas continua valendo o valor de outra fonte.' : 'Informação registrada.')
     onSaved()
     onClose()
   })
@@ -148,11 +161,12 @@ function EditField({ person, field, sources, revealed, onClose, onSaved }: { per
         <SourceSelect sources={sources} {...form.register('sourceId', { onChange: (e) => form.setValue('value', valueOf(e.target.value)) })} />
         <ValueInput field={field.field} value={form.watch('value')} {...form.register('value')} required={hidden} />
         <Reasons />
-        {placed && <Input label="Vale desde" type="date" required max={today()} hint="O dia em que a mudança passou a valer. Os números por departamento seguem esta data." {...form.register('effectiveOn')} />}
+        {dated && <Input label="Vale desde" type="date" required hint={future ? 'A mudança fica marcada e só aparece no cadastro nesse dia.' : placed ? 'Pode ser uma data futura. Os números por departamento seguem esta data.' : 'Pode ser uma data futura.'} {...form.register('effectiveOn')} />}
+        {dated && <><Input label="Motivo" maxLength={200} list="mudancas" autoComplete="off" hint="Opcional. Fica no histórico." {...form.register('reason')} /><datalist id="mudancas">{['Promoção', 'Mérito', 'Dissídio ou acordo coletivo', 'Transferência', 'Enquadramento', 'Correção de cadastro'].map((m) => <option key={m} value={m} />)}</datalist></>}
         {hidden ? <p className="field-hint">O valor atual está oculto. O que você digitar vai substituí-lo nesta fonte.</p> : <p className="field-hint">Deixe em branco para retirar o que esta fonte informou.</p>}
         {official && <p className="note">A fonte oficial deste campo é {official.name}. Se ela já informou um valor, ele continua valendo.</p>}
         <ErrorNote error={save.error} />
-        <div className="form-actions"><Button type="submit" kind="primary" busy={save.isPending}>Registrar</Button><Button kind="quiet" onClick={onClose}>Cancelar</Button></div>
+        <div className="form-actions"><Button type="submit" kind="primary" busy={save.isPending}>{future ? 'Marcar mudança' : 'Registrar'}</Button><Button kind="quiet" onClick={onClose}>Cancelar</Button></div>
       </form>
     </Dialog>
   )
@@ -188,7 +202,7 @@ function MergeDialog({ person, onClose }: { person: Person; onClose: () => void 
   )
 }
 
-interface Change { id: number; at: string; label: string; source: string; kind: string; display: string | null; applied: boolean; actor: string | null; file: string | null }
+interface Change { id: number; at: string; label: string; source: string; kind: string; display: string | null; applied: boolean; actor: string | null; file: string | null; effectiveOn: string | null; reason: string | null }
 
 function History({ id }: { id: string }) {
   const can = useCan()
@@ -209,7 +223,7 @@ function History({ id }: { id: string }) {
                 {all.map((c) => (
                   <li key={c.id}>
                     <p><b>{c.label}</b> {c.kind === 'REMOVED' ? <>retirado de {c.source}</> : <>{formatValue(type(c), c.display!)} <span className="muted">{c.kind === 'RESOLVED' ? 'passou a valer, de' : 'informado por'}</span> {c.source}</>}</p>
-                    <small><time title={formatDateTime(c.at)}>{ago(c.at)}</time>{c.actor && ` · ${c.actor}`}{c.file && ` · ${c.file}`}{c.kind === 'REPORTED' && !c.applied && ' · não alterou o valor em uso'}</small>
+                    <small><time title={formatDateTime(c.at)}>{ago(c.at)}</time>{c.actor && ` · ${c.actor}`}{c.file && ` · ${c.file}`}{c.effectiveOn && ` · vale desde ${formatDate(c.effectiveOn)}`}{c.reason && ` · ${c.reason}`}{c.kind === 'REPORTED' && !c.applied && ' · não alterou o valor em uso'}</small>
                   </li>
                 ))}
               </ol>

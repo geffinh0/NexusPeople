@@ -37,10 +37,14 @@ public class PeopleController {
     record Page(List<Row> items, long total) {}
     /** @param sameName a pessoa confirmou que é alguém diferente de quem já tem este nome */
     public record NewPerson(@NotNull UUID sourceId, @Size(max = 100) String externalId, @NotNull Map<EmployeeField, String> values, boolean sameName) {}
-    /** @param effectiveOn desde quando vale uma mudança de lotação; nulo = hoje */
-    public record Values(@NotNull UUID sourceId, @NotEmpty Map<EmployeeField, String> values, LocalDate effectiveOn) {}
-    /** @param kept campos em que o valor que vale continua sendo o de outra fonte */
-    public record Saved(List<String> kept) {}
+    /** @param effectiveOn desde quando vale a mudança; nulo = hoje; no futuro, fica marcada para o dia */
+    public record Values(@NotNull UUID sourceId, @NotEmpty Map<EmployeeField, String> values, LocalDate effectiveOn, @Size(max = 200) String reason) {
+        public Values(UUID sourceId, Map<EmployeeField, String> values, LocalDate effectiveOn) { this(sourceId, values, effectiveOn, null); }
+    }
+    /** @param kept campos em que o valor que vale continua sendo o de outra fonte; @param scheduled ficou marcada para uma data futura */
+    public record Saved(List<String> kept, boolean scheduled) {}
+    /** @param since desde quando vale */
+    record Pay(String field, String label, String display, LocalDate since, String reason, String source, String actor) {}
     record Other(@NotNull UUID otherId) {}
     record Period(LocalDate hiredOn, LocalDate terminatedOn) {}
     record Placement(LocalDate startsOn, String department, String unit, String position, String costCenter) {}
@@ -54,15 +58,17 @@ public class PeopleController {
     record FieldView(EmployeeField field, String label, EmployeeField.Type type, boolean sensitive, boolean conflict,
                      UUID officialSourceId, List<ClaimView> claims, String calculated) {}
     record Person(UUID id, String fullName, String status, List<FieldView> fields, List<ExternalView> externalIds,
-                  List<Period> periods, List<Placement> placements, List<String> absentFrom, OffsetDateTime createdAt, OffsetDateTime updatedAt, OffsetDateTime anonymizedAt) {}
-    record Change(long id, OffsetDateTime at, String label, String source, String kind, String display, boolean applied, String actor, String file) {}
+                  List<Period> periods, List<Placement> placements, List<String> absentFrom, List<ScheduledChanges.View> scheduled, OffsetDateTime createdAt, OffsetDateTime updatedAt, OffsetDateTime anonymizedAt) {}
+    record Change(long id, OffsetDateTime at, String label, String source, String kind, String display, boolean applied, String actor, String file, LocalDate effectiveOn, String reason) {}
     public record Created(UUID id) {}
 
     private final JdbcClient db;
     private final EmployeeHub hub;
+    private final ScheduledChanges changes;
     private final Audit audit;
 
-    PeopleController(JdbcClient db, EmployeeHub hub, Audit audit) {
+    PeopleController(JdbcClient db, EmployeeHub hub, ScheduledChanges changes, Audit audit) {
+        this.changes = changes;
         this.db = db;
         this.hub = hub;
         this.audit = audit;
@@ -157,7 +163,7 @@ public class PeopleController {
                 select x.source_id, s.name as source_name, x.external_id from employee_external_id x
                 join data_source s on s.id = x.source_id where x.employee_id = :id order by lower(s.name), x.external_id""")
                 .param("id", id).query(ExternalView.class).list();
-        return new Person(id, head.fullName(), head.status(), fields, externalIds, periods, placements, absent, head.createdAt(), head.updatedAt(), head.anonymizedAt());
+        return new Person(id, head.fullName(), head.status(), fields, externalIds, periods, placements, absent, changes.of(id, names, false), head.createdAt(), head.updatedAt(), head.anonymizedAt());
     }
 
     /** Valores sensíveis só saem daqui, e cada consulta fica registrada na auditoria. */
@@ -192,7 +198,7 @@ public class PeopleController {
                     String value = rs.getString("value");
                     return new Change(rs.getLong("id"), rs.getObject("at", OffsetDateTime.class), field.label, rs.getString("source_name"),
                             rs.getString("kind"), value == null ? null : field.sensitive ? MASK : display(field, value, names),
-                            rs.getBoolean("applied"), rs.getString("actor"), rs.getString("file_name"));
+                            rs.getBoolean("applied"), rs.getString("actor"), rs.getString("file_name"), rs.getObject("effective_on", LocalDate.class), rs.getString("reason"));
                 }).list();
     }
 
@@ -204,10 +210,16 @@ public class PeopleController {
         assertSource(body.sourceId());
         if (body.values().get(EmployeeField.TERMINATED_ON) != null) assertDates(body.values().containsKey(EmployeeField.HIRED_ON) ? body.values().get(EmployeeField.HIRED_ON)
                 : db.sql("select hired_on::text from employee where id = :id").param("id", id).query(String.class).optional().orElse(null), body.values().get(EmployeeField.TERMINATED_ON));
+        String reason = body.reason() == null || body.reason().isBlank() ? null : body.reason().strip();
         if (body.effectiveOn() != null) {
-            if (body.effectiveOn().isAfter(LocalDate.now(ZoneId.of("America/Sao_Paulo")))) throw ApiException.invalid("A mudança só pode ser registrada a partir do dia em que passa a valer.");
+            if (body.effectiveOn().isAfter(LocalDate.now(ZoneId.of("America/Sao_Paulo")))) {
+                changes.add(id, body.sourceId(), body.values(), body.effectiveOn(), reason, null);
+                audit.record("CHANGE_SCHEDULED", "PERSON", id, Map.of("fields", body.values().keySet(), "day", body.effectiveOn().toString()));
+                return new Saved(List.of(), true);
+            }
             hub.effectiveOn(body.effectiveOn());
         }
+        if (reason != null) hub.because(reason);
         hub.record(id, EmployeeHub.Origin.manual(body.sourceId()), body.values());
         hub.received(body.sourceId());
         assertStillInScope(id);
@@ -216,7 +228,37 @@ public class PeopleController {
                 select c.field from employee_claim c where c.employee_id = :id and c.source_id = :source and c.field = any(:fields) and not c.selected
                 and exists (select 1 from employee_claim o where o.employee_id = c.employee_id and o.field = c.field and o.selected and o.compare_key <> c.compare_key)""")
                 .param("id", id).param("source", body.sourceId()).param("fields", body.values().keySet().stream().map(Enum::name).toArray(String[]::new))
-                .query(String.class).list().stream().map(f -> EmployeeField.valueOf(f).label).toList());
+                .query(String.class).list().stream().map(f -> EmployeeField.valueOf(f).label).toList(), false);
+    }
+
+    /** Retira uma mudança marcada, ou o aviso de uma que não pôde ser aplicada. */
+    @DeleteMapping("/{id}/scheduled/{change}")
+    @PreAuthorize("hasAuthority('PEOPLE_EDIT')")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void cancelScheduled(@PathVariable UUID id, @PathVariable UUID change) {
+        assertVisible(id);
+        changes.cancel(id, change);
+        audit.record("CHANGE_UNSCHEDULED", "PERSON", id, Map.of());
+    }
+
+    /** Salário e benefícios ao longo do tempo, com os valores abertos. A consulta fica na auditoria. */
+    @PostMapping("/{id}/compensation/sensitive")
+    @PreAuthorize("hasAuthority('PEOPLE_VIEW') and hasAuthority('PEOPLE_SENSITIVE')")
+    public List<Pay> compensation(@PathVariable UUID id) {
+        assertVisible(id);
+        var result = db.sql("""
+                select h.field, h.value, h.reason, s.name as source, coalesce(m.display_name, 'Sistema') as actor,
+                       coalesce(h.effective_on, i.reference_month, (h.at at time zone 'America/Sao_Paulo')::date) as since
+                from employee_change h join data_source s on s.id = h.source_id left join import_run i on i.id = h.import_id left join membership m on m.user_id = h.actor_id
+                where h.employee_id = :id and h.applied and h.field = any(:fields) order by since desc, h.id desc limit 500""")
+                .param("id", id).param("fields", Arrays.stream(EmployeeField.values()).filter(EmployeeField::compensation).map(Enum::name).toArray(String[]::new))
+                .query((rs, i) -> {
+                    var field = EmployeeField.valueOf(rs.getString("field"));
+                    return new Pay(field.name(), field.label, rs.getString("value") == null ? null : hub.open(id, field, rs.getString("value")), rs.getObject("since", LocalDate.class),
+                            rs.getString("reason"), rs.getString("source"), rs.getString("actor"));
+                }).list();
+        audit.record("SENSITIVE_VIEWED", "PERSON", id, Map.of("fields", List.of("COMPENSATION")));
+        return result;
     }
 
     /** Junta a este o cadastro repetido da mesma pessoa. */
