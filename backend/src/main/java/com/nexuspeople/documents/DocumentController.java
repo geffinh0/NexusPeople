@@ -85,7 +85,7 @@ public class DocumentController {
         String person = views && me.can(Permission.PEOPLE_VIEW) ? "exists (select 1 from employee e where e.id = d.employee_id" + PeopleFilter.scope() + ")" : "false";
         String process = me.can(Permission.TASKS_USE) ? "(d.created_by = ctx_user()" + (views ? " or d.employee_id is null" : "") + ") and exists (select 1 from process p where p.id = d.process_id and "
                 + ProcessController.visible() + ")" : "false";
-        String candidate = me.can(Permission.RECRUITING_MANAGE) ? "exists (select 1 from candidate k join vacancy v on v.id = k.vacancy_id where k.id = d.candidate_id" + RecruitingController.scope() + ")" : "false";
+        String candidate = RecruitingController.sees() ? (me.can(Permission.RECRUITING_MANAGE) ? "" : "d.employee_id is null and ") + "exists (select 1 from candidate k join vacancy v on v.id = k.vacancy_id where k.id = d.candidate_id" + RecruitingController.scope() + ")" : "false";
         return "(" + category + " and (" + person + " or " + process + " or " + candidate + "))";
     }
 
@@ -112,7 +112,7 @@ public class DocumentController {
     ////////////////////////////////////////////////////////////// consulta
 
     @GetMapping("/api/documents")
-    @PreAuthorize("hasAnyAuthority('DOCUMENTS_VIEW', 'TASKS_USE', 'RECRUITING_MANAGE')")
+    @PreAuthorize("hasAnyAuthority('DOCUMENTS_VIEW', 'TASKS_USE', 'RECRUITING_MANAGE', 'RECRUITING_TAKE_PART')")
     @Transactional(readOnly = true)
     public Page list(@RequestParam(required = false) UUID employee, @RequestParam(required = false) UUID process, @RequestParam(required = false) UUID candidate,
                      @RequestParam(required = false) UUID category, @RequestParam(required = false) UUID department, @RequestParam(required = false) UUID unit,
@@ -151,7 +151,7 @@ public class DocumentController {
     private static final String CURRENT = "not document_renewed(d) and not exists (select 1 from employee x where x.id = d.employee_id and employee_situation(x.status, x.hired_on, x.terminated_on, brazil_today()) in ('TERMINATED', 'WITHDRAWN'))";
 
     @GetMapping("/api/documents/{id}/versions")
-    @PreAuthorize("hasAnyAuthority('DOCUMENTS_VIEW', 'TASKS_USE', 'RECRUITING_MANAGE')")
+    @PreAuthorize("hasAnyAuthority('DOCUMENTS_VIEW', 'TASKS_USE', 'RECRUITING_MANAGE', 'RECRUITING_TAKE_PART')")
     @Transactional(readOnly = true)
     public List<Version> versions(@PathVariable UUID id) {
         target(id);
@@ -266,7 +266,7 @@ public class DocumentController {
     }
 
     @GetMapping("/api/documents/{id}/file")
-    @PreAuthorize("hasAnyAuthority('DOCUMENTS_VIEW', 'TASKS_USE', 'RECRUITING_MANAGE')")
+    @PreAuthorize("hasAnyAuthority('DOCUMENTS_VIEW', 'TASKS_USE', 'RECRUITING_MANAGE', 'RECRUITING_TAKE_PART')")
     public ResponseEntity<byte[]> download(@PathVariable UUID id, @RequestParam(required = false) Integer version) {
         var target = target(id);
         record Stored(UUID id, int number, String fileName, byte[] content) {}

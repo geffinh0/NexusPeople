@@ -56,9 +56,9 @@ export function App() {
               <Route path="faltam" element={<Need permission="PEOPLE_VIEW"><MissingDocuments /></Need>} />
               <Route path="categorias" element={<Need permission="DOCUMENTS_MANAGE"><DocumentCategories /></Need>} />
             </Route>
-            <Route path="vagas" element={<Need permission="RECRUITING_MANAGE"><Vacancies /></Need>} />
-            <Route path="vagas/:id" element={<Need permission="RECRUITING_MANAGE"><VacancyPage /></Need>} />
-            <Route path="candidatos/:id" element={<Need permission="RECRUITING_MANAGE"><CandidatePage /></Need>} />
+            <Route path="vagas" element={<Need permission="RECRUITING_TAKE_PART" or="RECRUITING_MANAGE"><Vacancies /></Need>} />
+            <Route path="vagas/:id" element={<Need permission="RECRUITING_TAKE_PART" or="RECRUITING_MANAGE"><VacancyPage /></Need>} />
+            <Route path="candidatos/:id" element={<Need permission="RECRUITING_TAKE_PART" or="RECRUITING_MANAGE"><CandidatePage /></Need>} />
             <Route path="assistente" element={<Need permission="ASSISTANT_USE"><Assistant /></Need>} />
             <Route path="avisos" element={<NotificationsPage />} />
             <Route path="relatorios" element={<Need permission="PEOPLE_VIEW"><Tabs /></Need>}>
@@ -98,7 +98,7 @@ export function App() {
 function Home({ session }: { session: Session }) {
   if (session.permissions.includes('PEOPLE_VIEW')) return <Overview />
   if (session.permissions.includes('TASKS_USE')) return <Navigate to="/tarefas" replace />
-  if (session.permissions.includes('RECRUITING_MANAGE')) return <Navigate to="/vagas" replace />
+  if (session.permissions.includes('RECRUITING_MANAGE') || session.permissions.includes('RECRUITING_TAKE_PART')) return <Navigate to="/vagas" replace />
   if (session.permissions.includes('DOCUMENTS_VIEW')) return <Navigate to="/documentos" replace />
   if (session.tenantId) {
     const first = ADMIN.find(([, , p]) => session.permissions.includes(p))
@@ -109,8 +109,9 @@ function Home({ session }: { session: Session }) {
   return <Empty title="O seu acesso ainda não tem permissões"><p>Peça a quem administra a empresa para revisar o seu perfil.</p></Empty>
 }
 
-function Need({ permission, children }: { permission: Permission; children: React.ReactNode }) {
-  return useCan()(permission) ? children : <NoAccess permission={permission} />
+function Need({ permission, or, children }: { permission: Permission; or?: Permission; children: React.ReactNode }) {
+  const can = useCan()
+  return can(permission) || or && can(or) ? children : <NoAccess permission={permission} />
 }
 
 function NoAccess({ permission }: { permission?: Permission }) {

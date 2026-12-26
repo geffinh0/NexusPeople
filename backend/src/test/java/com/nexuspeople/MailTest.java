@@ -93,6 +93,38 @@ class MailTest extends IntegrationTest {
     }
 
     @Test
+    void mensagemAoCandidatoSaiPreenchidaEFicaNaConversa() throws Exception {
+        var c = newCompany();
+        var vacancy = id(c.post("/api/vacancies", Map.of("title", "Analista $1", "openings", 1, "status", "OPEN")).expect(201).body());
+        var ids = new java.util.ArrayList<UUID>();
+        for (var x : List.of(Map.of("name", "Lia Dias {vaga}", "email", "lia@exemplo.test"), Map.of("name", "Rui", "email", "recusado@exemplo.test"), Map.of("name", "Sem E-mail")))
+            ids.add(id(c.post("/api/vacancies/" + vacancy + "/candidates", x).expect(201).body()));
+        var text = c.get("/api/candidate-templates").get(0);
+        assertThat(c.get("/api/candidate-templates")).hasSize(3);
+        var sent = c.post("/api/candidates/messages", Map.of("candidateIds", ids, "subject", "Vaga {vaga}", "body", "Olá, {nome}. {empresa} agradece.")).expect(200).body();
+        assertThat(sent.get("sent").asInt()).isEqualTo(2);
+        assertThat(sent.get("withoutEmail").asInt()).isEqualTo(1);
+        assertThat(delivery(c, ids.get(0))).isEqualTo("SENT");
+        assertThat(delivery(c, ids.get(1))).isEqualTo("REFUSED");
+        var letter = to("lia@exemplo.test").getFirst();
+        assertThat(letter).contains("Reply-To: " + email(c), "Olá, Lia.", "Analista $1").doesNotContain("{");
+        assertThat(c.get("/api/audit").toString()).contains("CANDIDATE_MESSAGED").doesNotContain("agradece", "exemplo.test");
+        down = true;
+        c.post("/api/candidates/messages", Map.of("candidateIds", List.of(ids.get(0)), "subject", "De novo", "body", "x")).expect(200);
+        assertThat(delivery(c, ids.get(0))).isEqualTo("FAILED");
+        c.post("/api/candidate-templates", Map.of("name", text.get("name").asString().toUpperCase(), "subject", "a", "body", "b")).expect(409);
+    }
+
+    private static String delivery(Client c, UUID candidate) throws InterruptedException {
+        for (int i = 0; ; i++) {
+            String last = null;
+            for (var e : c.get("/api/candidates/" + candidate).get("events")) if (e.get("kind").asString().equals("MESSAGE")) last = e.get("delivery").asString();
+            if (!"PENDING".equals(last) || i > 100) return last;
+            Thread.sleep(50);
+        }
+    }
+
+    @Test
     void avisoVaiUmaVezSemNomeEQuemDesligouNaoRecebe() {
         var c = newCompany();
         var lia = newUser(c, Map.of("roleId", c.role("Gestor")));

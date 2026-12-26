@@ -13,7 +13,7 @@ Camada que conecta os sistemas de RH que a empresa já usa. Visão, módulos e f
 - Fase 6, Assistente: perguntas em português sobre quadro, turnover, tarefas, processos e integrações, respondidas com consultas feitas no acesso de quem pergunta. Propõe tarefas, que só existem se a pessoa confirmar. Vem desligado.
 - Fase 7, Expansão: só o que não depende de decisão comercial, como backup e instalação na tela inicial do celular (pelo navegador, com conexão). Conectores de fornecedores específicos, planos e cobrança seguem em aberto.
 - Documentos: arquivos cifrados, com versões, validade e categorias restritas ou obrigatórias, em pessoas, processos e candidatos.
-- Vagas e candidatos: etapas, currículo e contratação que cria o cadastro e inicia a admissão.
+- Vagas e candidatos: etapas, currículo, mensagens por e-mail com textos prontos e contratação que cria o cadastro e inicia a admissão. O gestor incluído em uma vaga vê os candidatos dela, sem os contatos, e dá o parecer.
 - Regras da empresa: prazos calculados pela admissão, feriados locais, quem pede não aprova e prazos de guarda.
 - Privacidade (LGPD): pedidos de titulares, exportação dos dados de uma pessoa e anonimização depois do prazo.
 - E-mail: convites, nova senha e avisos, quando há um servidor SMTP configurado.

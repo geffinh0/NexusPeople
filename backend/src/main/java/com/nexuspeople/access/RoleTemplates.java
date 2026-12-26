@@ -23,14 +23,14 @@ public class RoleTemplates {
                     EnumSet.of(PEOPLE_VIEW, PEOPLE_EDIT, PEOPLE_RESOLVE, PEOPLE_SENSITIVE, PAYROLL_TOTALS, DOCUMENTS_VIEW, DOCUMENTS_ATTACH, DOCUMENTS_MANAGE, DOCUMENTS_RESTRICTED, SOURCES_VIEW, IMPORTS_RUN, REPORTS_EXPORT, VIEWS_SHARE, TASKS_USE, TASKS_MANAGE, APPROVALS_DECIDE, RECRUITING_MANAGE, RECRUITING_DELETE, AUTOMATIONS_MANAGE, ASSISTANT_USE, ORG_MANAGE, USERS_VIEW)),
             new Template("Departamento Pessoal", "Dados trabalhistas e fontes de dados.",
                     EnumSet.of(PEOPLE_VIEW, PEOPLE_EDIT, PEOPLE_RESOLVE, PEOPLE_SENSITIVE, PAYROLL_TOTALS, DOCUMENTS_VIEW, DOCUMENTS_ATTACH, DOCUMENTS_MANAGE, DOCUMENTS_RESTRICTED, SOURCES_VIEW, SOURCES_MANAGE, IMPORTS_RUN, REPORTS_EXPORT, VIEWS_SHARE, TASKS_USE, TASKS_MANAGE, APPROVALS_DECIDE, AUTOMATIONS_MANAGE, ASSISTANT_USE)),
-            new Template("Gestor", "Consulta à equipe. Combine com restrição por departamento ou unidade.", EnumSet.of(PEOPLE_VIEW, TASKS_USE, APPROVALS_DECIDE, ASSISTANT_USE)),
+            new Template("Gestor", "Consulta à equipe. Combine com restrição por departamento ou unidade.", EnumSet.of(PEOPLE_VIEW, TASKS_USE, APPROVALS_DECIDE, ASSISTANT_USE, RECRUITING_TAKE_PART)),
             new Template("Analista", "Alimentação e atualização de cadastros.", EnumSet.of(PEOPLE_VIEW, PEOPLE_EDIT, SOURCES_VIEW, TASKS_USE)),
             new Template("Auditor", "Consulta geral e trilha de auditoria.",
                     EnumSet.of(PEOPLE_VIEW, SOURCES_VIEW, USERS_VIEW, AUDIT_VIEW, PRIVACY_VIEW)),
             new Template("Encarregado de dados", "Pedidos de titulares, prazos de guarda e auditoria (LGPD).",
                     EnumSet.of(PEOPLE_VIEW, PEOPLE_SENSITIVE, TASKS_USE, AUDIT_VIEW, PRIVACY_VIEW, PRIVACY_MANAGE, PRIVACY_ERASE)),
             new Template("Diretoria", "Números, relatórios e custo total, sem CPF nem salário de ninguém.",
-                    EnumSet.of(PEOPLE_VIEW, PAYROLL_TOTALS, REPORTS_EXPORT, TASKS_USE, APPROVALS_DECIDE, ASSISTANT_USE)),
+                    EnumSet.of(PEOPLE_VIEW, PAYROLL_TOTALS, REPORTS_EXPORT, TASKS_USE, APPROVALS_DECIDE, ASSISTANT_USE, RECRUITING_TAKE_PART)),
             new Template("Consulta", "Somente leitura de colaboradores.", EnumSet.of(PEOPLE_VIEW)));
 
     private final JdbcClient db;

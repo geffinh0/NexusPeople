@@ -5,18 +5,22 @@ import com.nexuspeople.access.Permission;
 import com.nexuspeople.datahub.EmployeeField;
 import com.nexuspeople.datahub.PeopleController;
 import com.nexuspeople.datahub.PeopleFilter;
+import com.nexuspeople.operations.Notifications;
 import com.nexuspeople.operations.ProcessController;
 import com.nexuspeople.shared.ApiException;
 import com.nexuspeople.shared.Audit;
+import com.nexuspeople.shared.Mailer;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotEmpty;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -45,14 +49,26 @@ public class RecruitingController {
 
     record Vacancy(UUID id, String title, String description, UUID departmentId, String department, UUID unitId, String unit, UUID positionId, String position, int openings, UUID ownerId, String owner,
                    VacancyStatus status, LocalDate openedOn, LocalDate targetOn, LocalDate closedOn, boolean late, int inProgress, int hired) {}
+    record Participant(UUID id, String name) {}
+    /** @param participants nulo mantém quem já estava */
     record VacancyInput(@NotBlank(message = "Dê um título.") @Size(max = 150) String title, @Size(max = 5000) String description, UUID departmentId, UUID unitId, UUID positionId,
-                        @Min(value = 1, message = "Informe quantas posições.") @Max(500) int openings, UUID ownerId, LocalDate openedOn, LocalDate targetOn, @NotNull VacancyStatus status) {}
+                        @Min(value = 1, message = "Informe quantas posições.") @Max(500) int openings, UUID ownerId, LocalDate openedOn, LocalDate targetOn, @NotNull VacancyStatus status, @Size(max = 20) List<@NotNull UUID> participants) {}
     record Candidate(UUID id, UUID vacancyId, String name, String email, String phone, String origin, Stage stage, UUID employeeId, OffsetDateTime createdAt, OffsetDateTime stageAt, int documents) {}
     record CandidateInput(@NotBlank(message = "Informe o nome.") @Size(max = 200) String name, @Email(message = "E-mail inválido.") @Size(max = 200) String email, @Pattern(regexp = "|[+()\\d .\\-/]{8,50}", message = "Confira o telefone: use só números, com o DDD.") String phone,
                           @Size(max = 100) String origin) {}
-    record Event(String kind, String body, String actor, OffsetDateTime createdAt) {}
-    record VacancyDetail(Vacancy vacancy, List<Candidate> candidates) {}
-    record CandidateDetail(Candidate candidate, Vacancy vacancy, List<Event> events) {}
+    enum Verdict { YES, MAYBE, NO }
+    /** @param delivery situação do envio, quando é uma mensagem ao candidato */
+    record Event(long id, String kind, String body, String verdict, String subject, String delivery, String actor, OffsetDateTime createdAt) {}
+    /** @param manages quem só participa vê os candidatos sem os contatos e dá o parecer, sem mudar etapa */
+    record VacancyDetail(Vacancy vacancy, List<Candidate> candidates, List<Participant> participants, boolean manages) {}
+    record CandidateDetail(Candidate candidate, Vacancy vacancy, List<Event> events, boolean manages) {}
+    record Opinion(@NotNull(message = "Escolha o seu parecer.") Verdict verdict, @NotBlank(message = "Conte o que levou a isso.") @Size(max = 5000) String body) {}
+    record Message(@NotEmpty(message = "Escolha ao menos um candidato.") @Size(max = 200) List<@NotNull UUID> candidateIds, @NotBlank(message = "Escreva o assunto.") @Size(max = 200) String subject,
+                   @NotBlank(message = "Escreva a mensagem.") @Size(max = 5000) String body) {}
+    record Sent(int sent, int withoutEmail) {}
+    record Template(UUID id, String name, String subject, String body) {}
+    record TemplateInput(@NotBlank(message = "Dê um nome ao texto.") @Size(max = 80) String name, @NotBlank(message = "Escreva o assunto.") @Size(max = 200) String subject,
+                         @NotBlank(message = "Escreva a mensagem.") @Size(max = 5000) String body) {}
     record Move(@NotNull Stage stage, @Size(max = 2000) String note) {}
     record Note(@NotBlank(message = "Escreva o comentário.") @Size(max = 5000) String body) {}
     /**
@@ -74,17 +90,27 @@ public class RecruitingController {
     private final PeopleController people;
     private final ProcessController processes;
     private final Audit audit;
+    private final Notifications notifications;
+    private final Mailer mailer;
+    private final ApplicationEventPublisher events;
 
-    RecruitingController(JdbcClient db, PeopleController people, ProcessController processes, Audit audit) {
+    RecruitingController(JdbcClient db, PeopleController people, ProcessController processes, Audit audit, Notifications notifications, Mailer mailer, ApplicationEventPublisher events) {
         this.db = db;
         this.people = people;
         this.processes = processes;
         this.audit = audit;
+        this.notifications = notifications;
+        this.mailer = mailer;
+        this.events = events;
     }
 
-    /** Vagas (alias v) dentro do recorte de quem consulta. */
+    private static boolean manages() { return Actor.require().can(Permission.RECRUITING_MANAGE); }
+    public static boolean sees() { return manages() || Actor.require().can(Permission.RECRUITING_TAKE_PART); }
+
+    /** Vagas (alias v) de quem consulta: quem gerencia, dentro do próprio recorte; os demais, só aquelas em que foram incluídos. */
     public static String scope() {
         var me = Actor.require();
+        if (!manages()) return " and ctx_user() = any(v.participants)";
         return (me.departmentIds().isEmpty() ? "" : " and v.department_id = any(:myDepartments)") + (me.unitIds().isEmpty() ? "" : " and v.unit_id = any(:myUnits)");
     }
 
@@ -109,7 +135,7 @@ public class RecruitingController {
     ////////////////////////////////////////////////////////////// vagas
 
     @GetMapping("/api/vacancies")
-    @PreAuthorize("hasAuthority('RECRUITING_MANAGE')")
+    @PreAuthorize("hasAnyAuthority('RECRUITING_MANAGE', 'RECRUITING_TAKE_PART')")
     @Transactional(readOnly = true)
     public List<Vacancy> list(@RequestParam(defaultValue = "false") boolean closed) {
         return db.sql(VACANCY + " where (v.status in ('FILLED', 'CANCELLED')) = :closed" + scope() + " order by v.status, " + (closed ? "v.closed_on desc nulls last" : "v.target_on nulls last, v.opened_on") + ", v.id limit 500")
@@ -117,10 +143,25 @@ public class RecruitingController {
     }
 
     @GetMapping("/api/vacancies/{id}")
-    @PreAuthorize("hasAuthority('RECRUITING_MANAGE')")
+    @PreAuthorize("hasAnyAuthority('RECRUITING_MANAGE', 'RECRUITING_TAKE_PART')")
     @Transactional(readOnly = true)
     public VacancyDetail get(@PathVariable UUID id) {
-        return new VacancyDetail(vacancy(id), db.sql(CANDIDATE + " where c.vacancy_id = :id order by c.stage_at desc, c.id limit 1000").param("id", id).query(Candidate.class).list());
+        return new VacancyDetail(vacancy(id), db.sql(CANDIDATE + " where c.vacancy_id = :id order by c.stage_at desc, c.id limit 1000").param("id", id).query(Candidate.class).list().stream().map(RecruitingController::masked).toList(),
+                db.sql("select m.user_id as id, m.display_name as name from vacancy v join membership m on m.user_id = any(v.participants) where v.id = :id order by lower(m.display_name)").param("id", id).query(Participant.class).list(), manages());
+    }
+
+    /** Contato do candidato é só para quem conduz a seleção. */
+    private static Candidate masked(Candidate c) {
+        return manages() ? c : new Candidate(c.id(), c.vacancyId(), c.name(), null, null, c.origin(), c.stage(), null, c.createdAt(), c.stageAt(), c.documents());
+    }
+
+    /** Quem pode ser incluído em uma vaga. */
+    @GetMapping("/api/vacancies/people")
+    @PreAuthorize("hasAuthority('RECRUITING_MANAGE')")
+    @Transactional(readOnly = true)
+    public List<Participant> eligible() {
+        return db.sql("select m.user_id as id, m.display_name as name from membership m join role r on r.id = m.role_id where m.status <> 'DISABLED' and 'RECRUITING_TAKE_PART' = any(r.permissions) order by lower(m.display_name)")
+                .query(Participant.class).list();
     }
 
     @PostMapping("/api/vacancies")
@@ -158,8 +199,17 @@ public class RecruitingController {
                 .param("closed", v.status() == VacancyStatus.FILLED || v.status() == VacancyStatus.CANCELLED).query(UUID.class).single();
         if (db.sql("select 1 from vacancy v where v.id = :id" + scope()).params(params()).param("id", saved).query(Integer.class).optional().isEmpty())
             throw ApiException.forbidden("O seu acesso é restrito; a vaga precisa ficar em um dos seus departamentos e unidades.");
+        if (v.participants() != null) participants(saved, v.title().strip(), v.participants().stream().distinct().toList());
         audit.record("VACANCY_SAVED", "VACANCY", saved, Map.of("title", v.title().strip(), "status", v.status()));
         return saved;
+    }
+
+    private void participants(UUID vacancy, String title, List<UUID> wanted) {
+        var before = List.of(db.sql("select participants from vacancy where id = :id").param("id", vacancy).query((rs, i) -> (UUID[]) rs.getArray(1).getArray()).single());
+        var added = wanted.stream().filter(u -> !before.contains(u)).toList();
+        if (!eligible().stream().map(Participant::id).toList().containsAll(added)) throw ApiException.invalid("Alguém escolhido não pode participar de seleções. Ajuste o perfil da pessoa.");
+        db.sql("update vacancy set participants = :people where id = :id").param("people", wanted.toArray(UUID[]::new)).param("id", vacancy).update();
+        notifications.send(added, false, "Você participa da seleção para " + title, "/vagas/" + vacancy);
     }
 
     private void assertExists(String table, UUID id) {
@@ -190,12 +240,13 @@ public class RecruitingController {
     ////////////////////////////////////////////////////////////// candidatos
 
     @GetMapping("/api/candidates/{id}")
-    @PreAuthorize("hasAuthority('RECRUITING_MANAGE')")
+    @PreAuthorize("hasAnyAuthority('RECRUITING_MANAGE', 'RECRUITING_TAKE_PART')")
     @Transactional(readOnly = true)
     public CandidateDetail candidate(@PathVariable UUID id) {
         var c = find(id);
-        return new CandidateDetail(c, vacancy(c.vacancyId()), db.sql("select e.kind, e.body, coalesce(m.display_name, 'Sistema') as actor, e.created_at from candidate_event e left join membership m on m.user_id = e.actor_id"
-                + " where e.candidate_id = :id order by e.id").param("id", id).query(Event.class).list());
+        // Os comentários são de quem conduz; quem participa vê o andamento e os pareceres.
+        return new CandidateDetail(masked(c), vacancy(c.vacancyId()), db.sql("select e.id, e.kind, e.body, e.verdict, e.subject, case when e.delivery = 'PENDING' and e.created_at < now() - interval '10 minutes' then 'FAILED' else e.delivery end as delivery, coalesce(m.display_name, 'Sistema') as actor, e.created_at from candidate_event e left join membership m on m.user_id = e.actor_id"
+                + " where e.candidate_id = :id" + (manages() ? "" : " and e.kind in ('CREATED', 'STAGE', 'OPINION')") + " order by e.id").param("id", id).query(Event.class).list(), manages());
     }
 
     @PostMapping("/api/vacancies/{id}/candidates")
@@ -234,7 +285,14 @@ public class RecruitingController {
         var c = lock(id);
         if (body.stage() == Stage.HIRED) throw ApiException.invalid("Use Contratar, que cria o cadastro da pessoa.");
         if (c.stage() == Stage.HIRED) throw ApiException.conflict("Esta pessoa já foi contratada.");
-        if (c.stage() != body.stage()) stage(id, body.stage());
+        if (c.stage() != body.stage()) {
+            stage(id, body.stage());
+            if (body.stage() == Stage.INTERVIEW) {
+                var v = vacancy(c.vacancyId());
+                var people = db.sql("select participants from vacancy where id = :id").param("id", v.id()).query((rs, i) -> (UUID[]) rs.getArray(1).getArray()).single();
+                notifications.send(List.of(people), false, "Há um candidato em entrevista para " + v.title() + ": dê o seu parecer", "/candidatos/" + id);
+            }
+        }
         if (body.note() != null && !body.note().isBlank()) event(id, "COMMENT", body.note().strip());
     }
 
@@ -244,6 +302,84 @@ public class RecruitingController {
     public void comment(@PathVariable UUID id, @Valid @RequestBody Note body) {
         find(id);
         event(id, "COMMENT", body.body().strip());
+    }
+
+    /** Quem participa da seleção diz o que achou. Cada pessoa pode dar outro parecer depois; o anterior fica na conversa. */
+    @PostMapping("/api/candidates/{id}/opinions")
+    @PreAuthorize("hasAnyAuthority('RECRUITING_MANAGE', 'RECRUITING_TAKE_PART')")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void opinion(@PathVariable UUID id, @Valid @RequestBody Opinion body) {
+        var c = find(id);
+        if (c.stage() == Stage.HIRED) throw ApiException.conflict("Esta pessoa já foi contratada.");
+        db.sql("insert into candidate_event (tenant_id, candidate_id, actor_id, kind, body, verdict) values (ctx_tenant(), :id, ctx_user(), 'OPINION', :body, :verdict)")
+                .param("id", id).param("body", body.body().strip()).param("verdict", body.verdict().name()).update();
+        var v = vacancy(c.vacancyId());
+        notifications.send(java.util.Collections.singletonList(v.ownerId()), false, Actor.require().name() + " deu parecer sobre um candidato para " + v.title(), "/candidatos/" + id);
+    }
+
+    ////////////////////////////////////////////////////////////// mensagens ao candidato
+
+    /** {nome}, {vaga} e {empresa} são trocados em cada mensagem. A resposta do candidato vai para o e-mail de quem escreveu. */
+    @PostMapping("/api/candidates/messages")
+    @PreAuthorize("hasAuthority('RECRUITING_MANAGE')")
+    public Sent message(@Valid @RequestBody Message body) {
+        if (!mailer.enabled()) throw ApiException.conflict("Esta instalação não tem servidor de e-mail. Copie o texto e envie pelo seu.");
+        var me = Actor.require();
+        String company = db.sql("select name from tenant where id = ctx_tenant()").query(String.class).single();
+        var written = new java.util.ArrayList<Long>();
+        int missing = 0;
+        for (var id : body.candidateIds().stream().distinct().toList()) {
+            var c = find(id);
+            if (c.email() == null) { missing++; continue; }
+            var values = Map.of("{nome}", c.name().strip().split("\\s+")[0], "{vaga}", vacancy(c.vacancyId()).title(), "{empresa}", company);
+            written.add(db.sql("insert into candidate_event (tenant_id, candidate_id, actor_id, kind, subject, body, delivery) values (ctx_tenant(), :id, ctx_user(), 'MESSAGE', :subject, :body, 'PENDING') returning id")
+                    .param("id", id).param("subject", fill(body.subject(), values)).param("body", fill(body.body(), values)).query(Long.class).single());
+            audit.record("CANDIDATE_MESSAGED", "CANDIDATE", id, Map.of("vacancy", values.get("{vaga}")));
+        }
+        if (written.isEmpty()) throw ApiException.conflict("Nenhum candidato escolhido tem e-mail.");
+        events.publishEvent(new CandidateMailer.Written(me.tenantId(), written, me.email()));
+        return new Sent(written.size(), missing);
+    }
+
+    private static String fill(String text, Map<String, String> values) {
+        return java.util.regex.Pattern.compile("\\{(nome|vaga|empresa)}").matcher(text.strip()).replaceAll(m -> java.util.regex.Matcher.quoteReplacement(values.get(m.group())));
+    }
+
+    @GetMapping("/api/candidate-templates")
+    @PreAuthorize("hasAuthority('RECRUITING_MANAGE')")
+    @Transactional(readOnly = true)
+    public List<Template> templates() { return db.sql("select id, name, subject, body from candidate_template order by lower(name)").query(Template.class).list(); }
+
+    @PostMapping("/api/candidate-templates")
+    @PreAuthorize("hasAuthority('RECRUITING_MANAGE')")
+    @ResponseStatus(HttpStatus.CREATED)
+    public Created addTemplate(@Valid @RequestBody TemplateInput body) {
+        return new Created(template("insert into candidate_template (tenant_id, name, subject, body) values (ctx_tenant(), :name, :subject, :body) returning id", null, body));
+    }
+
+    @PutMapping("/api/candidate-templates/{id}")
+    @PreAuthorize("hasAuthority('RECRUITING_MANAGE')")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void changeTemplate(@PathVariable UUID id, @Valid @RequestBody TemplateInput body) {
+        template("update candidate_template set name = :name, subject = :subject, body = :body where id = :id returning id", id, body);
+    }
+
+    private UUID template(String sql, UUID id, TemplateInput t) {
+        try {
+            UUID saved = db.sql(sql).param("id", id, java.sql.Types.OTHER).param("name", t.name().strip()).param("subject", t.subject().strip()).param("body", t.body().strip()).query(UUID.class).optional().orElseThrow(ApiException::notFound);
+            audit.record("CANDIDATE_TEMPLATE_SAVED", "CANDIDATE_TEMPLATE", saved, Map.of("name", t.name().strip()));
+            return saved;
+        } catch (DuplicateKeyException e) {
+            throw ApiException.conflict("Já existe um texto com este nome.");
+        }
+    }
+
+    @DeleteMapping("/api/candidate-templates/{id}")
+    @PreAuthorize("hasAuthority('RECRUITING_MANAGE')")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void removeTemplate(@PathVariable UUID id) {
+        String name = db.sql("delete from candidate_template where id = :id returning name").param("id", id).query(String.class).optional().orElseThrow(ApiException::notFound);
+        audit.record("CANDIDATE_TEMPLATE_REMOVED", "CANDIDATE_TEMPLATE", id, Map.of("name", name));
     }
 
     /** O cadastro nasce pelo mesmo caminho do formulário de Pessoas: mesmas regras, mesma conferência de nome repetido. */

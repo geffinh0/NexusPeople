@@ -19,6 +19,7 @@ public enum Permission {
     TASKS_MANAGE("Operação", "Ver e gerenciar todas as tarefas, processos e modelos"),
     APPROVALS_DECIDE("Operação", "Aprovar ou recusar pedidos sob sua responsabilidade"),
     RECRUITING_MANAGE("Operação", "Gerenciar vagas e candidatos"),
+    RECRUITING_TAKE_PART("Operação", "Ver os candidatos e dar parecer nas vagas em que foi incluído"),
     RECRUITING_DELETE("Operação", "Excluir candidatos em definitivo"),
     AUTOMATIONS_MANAGE("Operação", "Criar automações para a empresa"),
     ASSISTANT_USE("Operação", "Fazer perguntas ao assistente"),

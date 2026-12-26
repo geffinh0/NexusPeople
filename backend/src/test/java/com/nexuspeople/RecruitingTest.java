@@ -79,13 +79,60 @@ class RecruitingTest extends IntegrationTest {
     }
 
     @Test
+    void quemParticipaVeSoASuaVagaEDaParecer() throws Exception {
+        var c = newCompany();
+        var boss = newUser(c, Map.of("roleId", c.role("Gestor"), "departmentIds", List.of(c.structure("DEPARTMENTS", "Vendas"))));
+        UUID me = id(boss.get("/api/session").get("user"));
+        var mine = vacancy(c, "Analista", Map.of("participants", List.of(me), "ownerId", id(c.get("/api/session").get("user"))));
+        var other = vacancy(c, "Outra", Map.of());
+        var lia = candidate(c, mine, "Lia Dias");
+        var rui = candidate(c, other, "Rui Sá");
+        var cv = resume(c, lia);
+        c.post("/api/candidates/" + lia + "/comments", Map.of("body", "Pretensão combinada por telefone")).expect(204);
+        assertThat(boss.get("/api/notifications").toString()).contains("Você participa da seleção para Analista").doesNotContain("Lia");
+
+        assertThat(boss.get("/api/vacancies")).hasSize(1);
+        boss.call("GET", "/api/vacancies/" + other, null).expect(404);
+        boss.call("GET", "/api/candidates/" + rui, null).expect(404);
+        assertThat(boss.get("/api/vacancies/" + mine).toString()).contains("Lia Dias").doesNotContain("exemplo.test", "90000-0000");
+        assertThat(boss.get("/api/candidates/" + lia).toString()).doesNotContain("exemplo.test", "90000-0000", "Pretensão");
+        assertThat(file(boss, cv)).isEqualTo(200);
+        boss.call("DELETE", "/api/documents/" + cv, null).expect(403);
+        boss.post("/api/candidates/" + lia + "/stage", Map.of("stage", "OFFER")).expect(403);
+        boss.post("/api/candidates/" + lia + "/comments", Map.of("body", "x")).expect(403);
+        boss.post("/api/candidates/" + lia + "/hire", Map.of("hiredOn", TODAY)).expect(403);
+        boss.put("/api/vacancies/" + mine, Map.of("title", "X", "openings", 1, "status", "OPEN")).expect(403);
+        boss.call("GET", "/api/vacancies/summary", null).expect(403);
+        boss.post("/api/candidates/messages", Map.of("candidateIds", List.of(lia), "subject", "a", "body", "b")).expect(403);
+
+        c.post("/api/candidates/" + lia + "/stage", Map.of("stage", "INTERVIEW")).expect(204);
+        assertThat(boss.get("/api/notifications").toString()).contains("dê o seu parecer");
+        boss.post("/api/candidates/" + lia + "/opinions", Map.of("verdict", "YES")).expect(422);
+        boss.post("/api/candidates/" + lia + "/opinions", Map.of("verdict", "YES", "body", "Domina o assunto")).expect(204);
+        boss.post("/api/candidates/" + rui + "/opinions", Map.of("verdict", "NO", "body", "x")).expect(404);
+        assertThat(c.get("/api/candidates/" + lia).toString()).contains("Domina o assunto", "YES", "Pretensão");
+        assertThat(c.get("/api/notifications").toString()).contains("deu parecer sobre um candidato");
+
+        // Editar sem mexer em quem participa mantém a lista; tirar a pessoa fecha o acesso.
+        c.put("/api/vacancies/" + mine, Map.of("title", "Analista", "openings", 1, "status", "OPEN")).expect(204);
+        assertThat(boss.get("/api/vacancies")).hasSize(1);
+        c.put("/api/vacancies/" + mine, Map.of("title", "Analista", "openings", 1, "status", "OPEN", "participants", List.of())).expect(204);
+        boss.call("GET", "/api/candidates/" + lia, null).expect(404);
+        assertThat(file(boss, cv)).isEqualTo(404);
+        var reader = newUser(c, Map.of("roleId", c.role("Consulta")));
+        c.put("/api/vacancies/" + mine, Map.of("title", "Analista", "openings", 1, "status", "OPEN", "participants", List.of(id(reader.get("/api/session").get("user"))))).expect(422);
+        c.post("/api/candidates/messages", Map.of("candidateIds", List.of(lia), "subject", "a", "body", "b")).expect(409); // sem servidor de e-mail
+    }
+
+    @Test
     void recortePermissaoEExclusao() throws Exception {
         var c = newCompany();
         UUID it = c.structure("DEPARTMENTS", "TI"), sales = c.structure("DEPARTMENTS", "Vendas");
         var vacancy = vacancy(c, "Analista", Map.of("departmentId", it));
         var lia = candidate(c, vacancy, "Lia Dias");
         var cv = resume(c, lia);
-        newUser(c, Map.of("roleId", c.role("Gestor"))).call("GET", "/api/vacancies", null).expect(403);
+        assertThat(newUser(c, Map.of("roleId", c.role("Gestor"))).get("/api/vacancies")).as("só vê a vaga em que foi incluído").isEmpty();
+        newUser(c, Map.of("roleId", c.role("Consulta"))).call("GET", "/api/vacancies", null).expect(403);
         c.post("/api/roles", Map.of("name", "Seleção", "permissions", List.of("RECRUITING_MANAGE", "RECRUITING_DELETE"))).expect(201);
         var recruiter = newUser(c, Map.of("roleId", c.role("Seleção"), "departmentIds", List.of(it)));
         var other = newUser(c, Map.of("roleId", c.role("Seleção"), "departmentIds", List.of(sales)));

@@ -51,7 +51,10 @@ public class Mailer {
     public String link(String path) { return publicUrl + path; }
 
     /** @return falso quando o servidor recusou este destinatário; insistir não adianta */
-    public boolean send(String to, String subject, String body) throws Unavailable {
+    public boolean send(String to, String subject, String body) throws Unavailable { return send(to, subject, body, null); }
+
+    /** @param replyTo para onde vai a resposta de quem recebe; nulo quando ninguém a lê */
+    public boolean send(String to, String subject, String body, String replyTo) throws Unavailable {
         var p = new Properties();
         p.put("mail.smtp.host", config.host());
         p.put("mail.smtp.port", String.valueOf(config.port()));
@@ -67,6 +70,7 @@ public class Mailer {
         try {
             message.setFrom(new InternetAddress(config.from(), true));
             message.setRecipient(Message.RecipientType.TO, new InternetAddress(to, true));
+            if (replyTo != null) message.setReplyTo(new InternetAddress[]{new InternetAddress(replyTo, true)});
             message.setSubject(subject.replaceAll("\\p{Cntrl}+", " "), "UTF-8");
             message.setText(body, "UTF-8");
             message.setHeader("Auto-Submitted", "auto-generated");
