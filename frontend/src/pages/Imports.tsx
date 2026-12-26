@@ -5,6 +5,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { api, saveFile, useApi, useCan, useSave, useStructure, type Source } from '../api'
 import { ago, formatDateTime, formatValue, plural, STATUS, STATUS_INPUT, today } from '../format'
 import { Button, Empty, ErrorNote, Input, Loaded, PageHead, Select, SourceTag, Status } from '../ui'
+import { BulkStatus, useBulk } from '../bulk'
 import { FIELDS } from './People'
 
 type Outcome = 'CREATE' | 'UPDATE' | 'UNCHANGED' | 'PENDING' | 'SKIPPED' | 'FAILED'
@@ -21,7 +22,7 @@ interface Line {
 interface Preview {
   id: string; fileName: string; sourceId: string; sourceName: string; sameFileAt: string | null; fromTemplate: boolean; sheets: string[]; options: Options
   columns: { index: number; header: string; samples: string[] }[]; problem: string | null; counts: Counts; lines: Line[]
-  unknown: Record<string, { text: string; lines: number }[]>; translated: Record<string, { text: string; value: string; lines: number }[]>; absent: { id: string; name: string }[]; absentTotal: number
+  unknown: Record<string, { text: string; lines: number }[]>; translated: Record<string, { text: string; value: string; lines: number }[]>; absent: { id: string; name: string }[]; absentTotal: number; latestMonth: string | null
 }
 interface Run {
   id: string; fileName: string; sourceId: string; sourceName: string; status: 'DRAFT' | 'DONE' | 'DISCARDED' | 'EXPIRED'; actor: string; mine: boolean
@@ -32,19 +33,23 @@ interface Issue { line: number; kind: string; externalId: string | null; name: s
 const OUTCOME: Record<Outcome, string> = { FAILED: 'Com erro', PENDING: 'Para decidir', CREATE: 'Novos', UPDATE: 'Atualizações', UNCHANGED: 'Sem mudança', SKIPPED: 'Ignoradas' }
 const ORDER: Outcome[] = ['FAILED', 'PENDING', 'CREATE', 'UPDATE', 'UNCHANGED', 'SKIPPED']
 const RUN_STATUS = { DRAFT: 'Rascunho', DONE: 'Concluída', DISCARDED: 'Descartada', EXPIRED: 'Expirada' }
+const monthName = (m: string) => m.split('-').reverse().join('/')
+const returns = (l: Line) => l.messages.some((m) => m.startsWith('Esta fonte já tinha informado o desligamento'))
 /** Datas e situações chegam como código. */
 const show = (v: string | null) => (v == null || v === '' ? 'vazio' : /^\d{4}-\d\d-\d\d$/.test(v) ? v.split('-').reverse().join('/') : STATUS[v] ?? v)
 
 export function Imports() {
   const can = useCan()
   const [params] = useSearchParams()
+  const history = useApi<Run[]>('/imports')
   return (
     <>
       <PageHead title="Importações" lead="Envie a exportação de um sistema. Você confere tudo antes de gravar." />
       {can('IMPORTS_RUN') && <Upload initial={params.get('fonte') ?? ''} />}
       <section className="runs">
         <h2>Histórico</h2>
-        <Loaded query={useApi<Run[]>('/imports')}>
+        <Discard runs={history.data ?? []} />
+        <Loaded query={history}>
           {(list) => list.length === 0 ? <Empty title="Nenhuma importação ainda" /> : (
             <div className="table-wrap">
               <table>
@@ -67,6 +72,14 @@ export function Imports() {
       </section>
     </>
   )
+}
+
+/** Rascunhos esquecidos se acumulam, sobretudo os trazidos por testes de conexão. */
+function Discard({ runs }: { runs: Run[] }) {
+  const bulk = useBulk()
+  const mine = runs.filter((r) => r.mine && r.status === 'DRAFT')
+  if (mine.length < 2 && !bulk.outcome) return null
+  return <><BulkStatus bulk={bulk} />{mine.length > 1 && <p><Button busy={bulk.busy} onClick={() => confirm(`Descartar os seus ${mine.length} rascunhos? Os arquivos são apagados e nada do que já foi importado muda.`) && bulk.run(mine.map((r) => ({ id: r.id, name: r.fileName })), (t) => api('POST', `/imports/${t.id}/discard`))}>Descartar meus {mine.length} rascunhos</Button></p>}</>
 }
 
 function Upload({ initial }: { initial: string }) {
@@ -121,8 +134,8 @@ function Review({ id }: { id: string }) {
   const [revealed, setRevealed] = useState<Record<string, Record<string, string>>>({})
   const template = useRef<{ used: boolean }>(null)
   const query = useQuery({
-    queryKey: ['import-preview', id, options, only, page], staleTime: Infinity, placeholderData: keepPreviousData,
-    queryFn: () => api<Preview>('POST', `/imports/${id}/preview`, { options, only, page }),
+    queryKey: ['import-preview', id, options, only, page, month], staleTime: Infinity, placeholderData: keepPreviousData,
+    queryFn: () => api<Preview>('POST', `/imports/${id}/preview`, { options, only, page, referenceMonth: month }),
   })
   const run = useSave(() => api('POST', `/imports/${id}/run`, { options: options ?? query.data!.options, saveTemplate: save, referenceMonth: Object.values((options ?? query.data!.options).columns).includes('SALARY') ? month : null }), 'Importação concluída.')
   const discard = useSave(() => api('POST', `/imports/${id}/discard`), 'Importação descartada.', () => navigate('/integracoes/importacoes'))
@@ -137,6 +150,7 @@ function Review({ id }: { id: string }) {
           const o = options ?? p.options
           const change = (part: Partial<Options>) => { setOptions({ ...o, ...part }); setPage(0); setOnly(null); setRevealed({}) }
           const ready = (p.counts.CREATE ?? 0) + (p.counts.UPDATE ?? 0) + (p.counts.UNCHANGED ?? 0)
+          const past = !!p.latestMonth && month < p.latestMonth && Object.values(o.columns).includes('SALARY')
           const left = (p.counts.FAILED ?? 0) + (p.counts.PENDING ?? 0)
           return (
             <div aria-busy={query.isFetching} className={query.isPlaceholderData ? 'review updating' : 'review'}>
@@ -183,6 +197,7 @@ function Review({ id }: { id: string }) {
                     <div>
                       <p><b>{plural(ready, 'linha será importada', 'linhas serão importadas')}.</b> {left > 0 && `${plural(left, 'fica', 'ficam')} de fora e ${left === 1 ? 'aparece' : 'aparecem'} no resultado para corrigir.`}</p>
                       <label className="toggle"><input type="checkbox" checked={save} onChange={(e) => setSave(e.target.checked)} />Guardar este mapeamento para os próximos arquivos desta fonte</label>
+                      {past && <p className="note note-warn">Esta fonte já enviou a folha de {monthName(p.latestMonth!)}. Como a deste arquivo é mais antiga, só os salários de {monthName(month)} entram, no histórico. O cadastro de ninguém muda.</p>}
                       {Object.values(o.columns).includes('SALARY') && <Input label="Salários de qual mês" type="month" required value={month} max={today().slice(0, 7)} hint="O fechamento usa o salário que valia em cada mês." onChange={(e) => e.target.value && setMonth(e.target.value)} />}
                       <ErrorNote error={run.error} />
                     </div>
@@ -318,8 +333,8 @@ function Lines({ preview: p, decisions, revealed, decide }: { preview: Preview; 
                 {l.messages.map((m) => <p key={m} className="message">{m}</p>)}
                 {l.outcome === 'PENDING' ? (
                   <div className="actions">
-                    {l.candidates.map((c) => <Button key={c.id} onClick={() => decide(l.line, { action: 'LINK', employeeId: c.id })}>É {c.name}</Button>)}
-                    {!l.messages.some((m) => m.startsWith('Este CPF')) && <Button onClick={() => decide(l.line, { action: 'CREATE' })}>É outra pessoa</Button>}
+                    {l.candidates.map((c) => <Button key={c.id} onClick={() => decide(l.line, { action: 'LINK', employeeId: c.id })}>{returns(l) ? 'Está trabalhando, atualizar' : `É ${c.name}`}</Button>)}
+                    {!returns(l) && !l.messages.some((m) => m.startsWith('Este CPF')) && <Button onClick={() => decide(l.line, { action: 'CREATE' })}>É outra pessoa</Button>}
                     <Button onClick={() => decide(l.line, { action: 'SKIP' })}>Ignorar linha</Button>
                   </div>
                 ) : l.outcome !== 'FAILED' && l.cells.map((c, i) => <span key={c.label}>{i > 0 && ' · '}{c.label}: {l.outcome === 'UPDATE' && c.before && <>{show(c.before)} → </>}<b>{clear(l.line, c.label) ?? show(c.after)}</b></span>)}

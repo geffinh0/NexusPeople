@@ -95,10 +95,14 @@ export function Authorities() {
   const sources = useApi<Source[]>('/sources')
   const query = useApi<{ field: string; label: string; sensitive: boolean; sourceId: string | null }[]>('/authorities')
   const save = useSave((v: { field: string; sourceId: string | null }) => api('PUT', '/authorities/' + v.field, { sourceId: v.sourceId }), 'Fonte oficial atualizada.')
+  const ask = useSave(async (v: { field: string; label: string; sourceId: string | null }) => {
+    const n = v.sourceId ? (await api<{ people: number }>('GET', `/authorities/${v.field}/effect?source=${v.sourceId}`)).people : 0
+    if (n === 0 || confirm(`${v.label}: ${plural(n, 'pessoa passa', 'pessoas passam')} a mostrar o valor desta fonte. Continuar?`)) save.mutate({ field: v.field, sourceId: v.sourceId })
+  })
   return (
     <>
       <PageHead title="Fonte oficial por campo" lead="Quando duas fontes informam valores diferentes, vale o da fonte oficial. Sem fonte oficial, a divergência fica pendente até alguém decidir." />
-      <ErrorNote error={save.error} />
+      <ErrorNote error={save.error ?? ask.error} />
       <Loaded query={query}>
         {(list) => (
           <div className="table-wrap narrow">
@@ -109,7 +113,7 @@ export function Authorities() {
                   <tr key={a.field}>
                     <td><b>{a.label}</b>{a.sensitive && <small>Dado sensível</small>}</td>
                     <td>
-                      <select aria-label={`Fonte oficial de ${a.label}`} disabled={!can('SOURCES_MANAGE') || save.isPending} value={a.sourceId ?? ''} onChange={(e) => save.mutate({ field: a.field, sourceId: e.target.value || null })}>
+                      <select aria-label={`Fonte oficial de ${a.label}`} disabled={!can('SOURCES_MANAGE') || save.isPending || ask.isPending} value={a.sourceId ?? ''} onChange={(e) => ask.mutate({ field: a.field, label: a.label, sourceId: e.target.value || null })}>
                         <option value="">Nenhuma, decidir caso a caso</option>
                         {sources.data?.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
                       </select>

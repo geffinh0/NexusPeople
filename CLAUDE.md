@@ -20,6 +20,8 @@ Escopo e fases: `docs/documento-mestre.md`. Desenvolver uma fase por vez. Comand
 - Assistente: consulta nova entra em `AssistantTools`, chamando o endpoint existente (assim valem `@PreAuthorize` e o recorte). Nunca altera dados; devolve só o necessário, sem nome, CPF ou salário de colaborador. Atalhos vêm da consulta, não do modelo. O histórico enviado é só acrescentado, nunca reescrito.
 - Documento: conteúdo sempre pelo `Vault`; categoria restrita exige `DOCUMENTS_RESTRICTED`; acesso segue o de quem é dono (pessoa, processo ou candidato). Todo download é auditado.
 - Vagas: `RecruitingController.scope()` decide quem vê. Quem só participa (`RECRUITING_TAKE_PART`) não recebe contato nem comentário do candidato (`masked`). Mensagem a candidato sai por `CandidateMailer`, depois de gravada.
+- Folha de competência antiga só grava histórico (`EmployeeHub.recordPastSalaries`), e arquivo que desfaz um desligamento sem admissão nova fica pendente: as duas regras moram no `Planner`.
+- Automação só vê fatos posteriores a `active_since`; a mesma falha de conector não abre segunda tarefa enquanto a primeira está aberta (`automation_key`).
 - Pessoa anonimizada (`anonymized_at`) não recebe dado novo. Tabela nova com dado pessoal entra na anonimização e na exportação de `PrivacyController`. Eliminação passa por `erasure_request`: quem pede não confirma.
 - Quem fez o pedido não o aprova (`block_self_approval`), nem o que a própria automação iniciou; vale para qualquer aprovação nova. Decidir exige `APPROVALS_DECIDE` (`TaskService.assertApprover`).
 - Prazo de etapa contado da admissão ou do desligamento (`due_anchor`) é refeito por trigger quando a data muda; alterado à mão, deixa de acompanhar.
@@ -36,4 +38,5 @@ Escopo e fases: `docs/documento-mestre.md`. Desenvolver uma fase por vez. Comand
 - Componentes próprios em `src/ui.tsx`, estilos em `src/styles.css`. Identidade em `docs/identidade-visual.md`: cor só por variável (há tema claro e escuro), nunca valor fixo na página.
 - Páginas e abas nascem de `src/nav.tsx`, que alimenta a barra lateral, as abas do celular e a busca (Ctrl K).
 - Movimento usa `src/motion.tsx` e respeita `calm()`. Nada de 3D ao vivo no navegador: imagem de planta é render pronto (`public/imagens`, cenas em `tools/imagens`); dado é sempre desenho nítido, com número e link.
+- Ação em lote usa `src/bulk.tsx`: um pedido por item nos endpoints que já existem, nunca um endpoint de lote que repita regra. Rascunho usa `useDraft`, nunca com dado pessoal ou restrito.
 - Leitura com `useApi`, escrita com `useSave`, filtro no endereço com `useAddress` (nunca `useSearchParams` para gravar).

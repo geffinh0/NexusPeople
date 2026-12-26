@@ -100,6 +100,10 @@ Tema escuro ou claro e menos movimento ficam no rodapé do menu, por navegador. 
 - Nada é apagado sozinho: ao fim do prazo de guarda, alguém pede em Privacidade e outra pessoa confirma (a exigência pode ser desligada em Administração → Empresa). Os prazos iniciais (5 anos para desligados, 12 meses para candidatos) precisam do aval do jurídico.
 - Anonimizar também retira de tarefas, conversas e outros textos o nome completo, o CPF e os contatos. Apelidos, nomes incompletos e nomes iguais ao de outra pessoa do cadastro ficam.
 - Uma pessoa anonimizada volta como cadastro novo se uma fonte continuar a enviá-la, e segue nas cópias de segurança antigas até elas vencerem.
+- Ações em lote são feitas pelo navegador, uma pessoa por vez: a página precisa ficar aberta até o fim, e o que não puder ser feito é listado com o motivo. Vão até 500 pessoas por vez e 50 documentos.
+- Folha de um mês mais antigo que o último já enviado pela mesma fonte só alimenta o histórico de salários. Quem uma fonte já desligou não volta a ativo por um arquivo sem admissão nova: alguém confirma.
+- A lista de presença usa a jornada do cadastro, férias e afastamentos. A escala de folgas de cada pessoa não é conhecida.
+- Rascunhos de tarefas, mensagens e pedidos ficam só no navegador, por até sete dias, e somem ao sair da conta. Campos restritos e o cadastro de colaborador não são guardados, para não deixar dado pessoal no computador.
 - Automações olham datas até três dias para trás se o servidor ficar parado.
 - A chave de cifra não tem rotação automática; o formato gravado já é versionado para permitir isso.
 

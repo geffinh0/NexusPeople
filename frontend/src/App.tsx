@@ -17,6 +17,8 @@ import { Privacy } from './pages/Privacy'
 import { CandidatePage, Vacancies, VacancyPage } from './pages/Recruiting'
 import { Reports } from './pages/Reports'
 import { Authorities, Compare, Sources } from './pages/Sources'
+import { Attendance } from './pages/BulkPeople'
+import { IntegrationHealth } from './pages/Health'
 import { AbsencesPage } from './pages/Absences'
 import { Calendar, NotificationsPage, Processes, ProcessPage, Requests, TaskPage, Tasks, Templates, Workload } from './pages/Tasks'
 import { ADMIN, useAreas } from './nav'
@@ -38,6 +40,7 @@ export function App() {
               <Route index element={<People />} />
               <Route path="vencimentos" element={<Deadlines />} />
               <Route path="ausencias" element={<AbsencesPage />} />
+              <Route path="presenca" element={<Attendance />} />
             </Route>
             <Route path="pessoas/nova" element={<Need permission="PEOPLE_EDIT"><NewPerson /></Need>} />
             <Route path="pessoas/:id" element={<Need permission="PEOPLE_VIEW"><PersonPage /></Need>} />
@@ -69,6 +72,7 @@ export function App() {
             </Route>
             <Route path="integracoes" element={<Need permission="SOURCES_VIEW"><Tabs /></Need>}>
               <Route index element={<Sources />} />
+              <Route path="saude" element={<IntegrationHealth />} />
               <Route path="importacoes" element={<Imports />} />
               <Route path="importacoes/:id" element={<ImportPage />} />
               <Route path="conexao/:source" element={<Need permission="SOURCES_MANAGE"><ConnectorPage /></Need>} />

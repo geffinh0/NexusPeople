@@ -9,6 +9,8 @@ import { ago, formatDate, formatDateTime, plural, today } from '../format'
 import { Button, CheckList, Dialog, Empty, ErrorNote, Field, Input, Loaded, PageHead, Select, Status } from '../ui'
 import { Avatar } from '../botany'
 import { Count } from '../motion'
+import { BulkStatus, Pick, PickAll, SelectionBar, useBulk, useSelection, type Selection } from '../bulk'
+import { useDraft } from '../draft'
 import { TaskBoard } from './TaskBoard'
 import { DocumentsPanel, useCategories } from './Documents'
 import { PersonPicker } from './People'
@@ -45,14 +47,16 @@ const tone = (t: TaskRow) => (t.decision === 'REJECTED' || t.overdue ? 'warn' : 
 const label = (t: TaskRow) => (t.decision === 'APPROVED' ? 'Aprovada' : t.decision === 'REJECTED' ? 'Recusada' : t.blocked && t.status === 'TODO' ? 'Espera aprovação' : STATE[t.status])
 export const Due = ({ t }: { t: Pick<TaskRow, 'dueOn' | 'overdue'> }) => t.dueOn ? <span className={t.overdue ? 'late' : ''}>{formatDate(t.dueOn)}{t.overdue && ' · atrasada'}</span> : <>Sem prazo</>
 
-export function TaskTable({ items }: { items: TaskRow[] }) {
+export function TaskTable({ items, selection }: { items: TaskRow[]; selection?: Selection }) {
+  const name = (t: TaskRow) => ({ id: t.id, name: t.title + (t.employee ? `, ${t.employee}` : '') })
   return (
     <div className="table-wrap">
       <table>
-        <thead><tr><th>Tarefa</th><th>Responsável</th><th>Prazo</th><th>Prioridade</th><th>Situação</th></tr></thead>
+        <thead><tr>{selection && <th className="pick-cell"><PickAll selection={selection} targets={items.map(name)} /></th>}<th>Tarefa</th><th>Responsável</th><th>Prazo</th><th>Prioridade</th><th>Situação</th></tr></thead>
         <tbody>
           {items.map((t) => (
             <tr key={t.id}>
+              {selection && <td className="pick-cell"><Pick selection={selection} target={name(t)} /></td>}
               <td><Link to={'/tarefas/' + t.id}><b>{t.title}</b></Link><small>{[t.process, t.employee, t.items > 0 && `${t.itemsDone} de ${t.items} subtarefas`].filter(Boolean).join(' · ')}</small></td>
               <td>{t.assignee ? <span className="named"><Avatar id={t.assigneeId!} name={t.assignee} />{t.assignee}</span> : 'Ninguém'}</td><td><Due t={t} /></td>
               <td>{t.priority === 'HIGH' || t.priority === 'URGENT' ? <Status tone="warn">{PRIORITY[t.priority]}</Status> : PRIORITY[t.priority]}</td>
@@ -77,6 +81,8 @@ export function Tasks() {
   const path = '/tasks?' + new URLSearchParams([...params].filter(([k]) => k !== 'nova'))
   const query = useQuery({ queryKey: [path], queryFn: () => api<{ items: TaskRow[]; total: number }>('GET', path), placeholderData: keepPreviousData })
   const page = Number(params.get('page') ?? 0)
+  const selection = useSelection()
+  const closed = params.get('state') === 'closed'
   return (
     <>
       <PageHead title="Tarefas"><Button kind="primary" onClick={() => setAdding(true)}>Nova tarefa</Button></PageHead>
@@ -93,7 +99,8 @@ export function Tasks() {
           <>
             <div className="count-line"><p className="count">{plural(total, 'tarefa', 'tarefas')}</p>
               <div className="views" role="group" aria-label="Como mostrar"><button type="button" aria-pressed={!board} onClick={() => show(false)}><List size={16} aria-hidden="true" />Lista</button><button type="button" aria-pressed={board} onClick={() => show(true)}><Kanban size={16} aria-hidden="true" />Quadro</button></div></div>
-            {board ? <TaskBoard items={items} path={path} whole={total <= 50} /> : <TaskTable items={items} />}
+            {!board && <TaskBatch selection={selection} />}
+            {board ? <TaskBoard items={items} path={path} whole={total <= 50} /> : <TaskTable items={items} selection={closed ? undefined : selection} />}
             {total > 50 && <nav className="pager" aria-label="Páginas"><Button disabled={page === 0} onClick={() => set('page', page > 1 ? String(page - 1) : '')}>Anterior</Button><span>Página {page + 1} de {Math.ceil(total / 50)}</span><Button disabled={(page + 1) * 50 >= total} onClick={() => set('page', String(page + 1))}>Próxima</Button></nav>}
           </>
         )}
@@ -103,12 +110,39 @@ export function Tasks() {
   )
 }
 
+/** Concluir, decidir ou passar adiante várias tarefas. Cada uma segue as regras de quando é aberta sozinha. */
+function TaskBatch({ selection }: { selection: Selection }) {
+  const can = useCan()
+  const users = useUsers()
+  const bulk = useBulk()
+  const [passing, setPassing] = useState<string>()
+  const run = (each: (id: string) => Promise<unknown>) => bulk.run(selection.list, async (t) => { await each(t.id); selection.toggle([t], false) }).then(() => setPassing(undefined))
+  const names = selection.list.slice(0, 12).map((t) => '• ' + t.name).join('\n') + (selection.size > 12 ? `\ne mais ${selection.size - 12}` : '')
+  const pass = async (id: string) => {
+    const { task: t, ...d } = await api<Detail>('GET', '/tasks/' + id)
+    await api('PUT', '/tasks/' + id, { title: t.title, description: d.description, priority: t.priority, dueOn: t.dueOn, recurrence: d.recurrence, assigneeId: passing, participants: d.participants, items: d.items, employeeId: t.employeeId, approval: t.approval })
+  }
+  return (
+    <>
+      <SelectionBar selection={selection} label={['tarefa selecionada', 'tarefas selecionadas']}>
+        <Button busy={bulk.busy} onClick={() => confirm(`Concluir ${plural(selection.size, 'tarefa', 'tarefas')}?\n\n${names}`) && run((id) => api('POST', `/tasks/${id}/status`, { status: 'DONE' }))}>Concluir</Button>
+        {can('APPROVALS_DECIDE') && <Button busy={bulk.busy} onClick={() => confirm(`Aprovar ${plural(selection.size, 'pedido', 'pedidos')}? A decisão não pode ser desfeita.\n\n${names}`) && run((id) => api('POST', `/tasks/${id}/decision`, { approved: true, comment: '' }))}>Aprovar</Button>}
+        {passing === undefined ? <Button disabled={bulk.busy} onClick={() => setPassing('')}>Passar para outra pessoa</Button>
+          : <><select aria-label="Novo responsável" value={passing} onChange={(e) => setPassing(e.target.value)}><option value="">Escolha…</option>{users.data?.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}</select><Button disabled={!passing} busy={bulk.busy} onClick={() => run(pass)}>Passar</Button></>}
+      </SelectionBar>
+      <BulkStatus bulk={bulk} />
+    </>
+  )
+}
+
 interface FormValues { title: string; description: string; priority: string; dueOn: string; recurrence: string; assigneeId: string; items: string }
 
 export function TaskForm({ detail, employee, onClose, onSaved }: { detail?: Detail; employee?: { id: string; name: string }; onClose: () => void; onSaved: (id: string) => void }) {
   const users = useUsers()
+  const [draft, setDraft, forget] = useDraft('tarefa-nova', { title: '', description: '', items: '' })
   const [participants, setParticipants] = useState(detail?.participants ?? [])
-  const form = useForm<FormValues>({ defaultValues: { title: detail?.task.title ?? '', description: detail?.description ?? '', priority: detail?.task.priority ?? 'NORMAL', dueOn: detail?.task.dueOn ?? '', recurrence: detail?.recurrence ?? 'NONE', items: detail?.items.map((i) => i.text).join('\n') ?? '' }, values: undefined })
+  const form = useForm<FormValues>({ defaultValues: { title: detail?.task.title ?? draft.title, description: detail?.description ?? draft.description, priority: detail?.task.priority ?? 'NORMAL', dueOn: detail?.task.dueOn ?? '', recurrence: detail?.recurrence ?? 'NONE', items: detail?.items.map((i) => i.text).join('\n') ?? draft.items }, values: undefined })
+  const keep = () => { if (!detail) { const { title, description, items } = form.getValues(); setDraft({ title, description, items }) } }
   const save = useSave(async ({ items, dueOn, assigneeId, ...v }: FormValues) => {
     const done = new Set(detail?.items.filter((i) => i.done).map((i) => i.text))
     const body = {
@@ -116,12 +150,12 @@ export function TaskForm({ detail, employee, onClose, onSaved }: { detail?: Deta
       items: items.split('\n').map((t) => t.trim()).filter(Boolean).map((text) => ({ text, done: done.has(text) })),
     }
     return detail ? (await api('PUT', '/tasks/' + detail.task.id, body), detail.task.id) : (await api<{ id: string }>('POST', '/tasks', body)).id
-  }, detail ? 'Tarefa atualizada.' : 'Tarefa criada.', onSaved)
+  }, detail ? 'Tarefa atualizada.' : 'Tarefa criada.', (id) => { if (!detail) forget(); onSaved(id) })
   return (
     <Dialog title={detail ? 'Editar tarefa' : 'Nova tarefa'} onClose={onClose}>
       <Loaded query={users}>
         {(list) => (
-          <form onSubmit={form.handleSubmit((v) => save.mutate(v))}>
+          <form onBlur={keep} onSubmit={form.handleSubmit((v) => save.mutate(v))}>
             {employee && <p className="note">Sobre {employee.name}</p>}
             <Input label="Título" required maxLength={200} autoFocus {...form.register('title')} />
             <Field label="Descrição">{(ids) => <textarea rows={3} maxLength={5000} {...ids} {...form.register('description')} />}</Field>
@@ -151,7 +185,7 @@ function TaskView({ d }: { d: Detail }) {
   const { task: t } = d
   const users = useUsers()
   const [editing, setEditing] = useState(false)
-  const [comment, setComment] = useState('')
+  const [comment, setComment, forget] = useDraft('tarefa:' + t.id, '')
   const [stopping, setStopping] = useState(false)
   const [state, setState] = useState<string>()
   const [marks, setMarks] = useState<Record<number, boolean>>({})
@@ -161,8 +195,8 @@ function TaskView({ d }: { d: Detail }) {
     try { await api('POST', `/tasks/${t.id}/items/${index}`, item) } catch (e) { unmark(index); throw e }
     return index
   }, undefined, unmark)
-  const decide = useSave((approved: boolean) => api('POST', `/tasks/${t.id}/decision`, { approved, comment }), undefined, () => setComment(''))
-  const send = useSave(() => api('POST', `/tasks/${t.id}/comments`, { body: comment }), undefined, () => setComment(''))
+  const decide = useSave((approved: boolean) => api('POST', `/tasks/${t.id}/decision`, { approved, comment }), undefined, forget)
+  const send = useSave(() => api('POST', `/tasks/${t.id}/comments`, { body: comment }), undefined, forget)
   const open = t.status !== 'DONE' && t.status !== 'CANCELLED'
   const ask = (approved: boolean) => {
     const pending = d.process?.openBefore ?? []
@@ -385,8 +419,13 @@ interface Requestable { id: string; name: string; description: string; fields: C
 function RequestForm({ template, onClose }: { template: Requestable; onClose: () => void }) {
   const can = useCan()
   const [person, setPerson] = useState<{ id: string; name: string }>()
-  const [fields, setFields] = useState<Record<string, string>>({})
-  const send = useSave((repeat: boolean) => api('POST', '/requests', { templateId: template.id, employeeId: person?.id ?? null, fields, repeat }), 'Pedido enviado.', onClose)
+  // Campo restrito não vira rascunho: o que fica no navegador não é cifrado.
+  const [draft, setDraft, forget] = useDraft<Record<string, string>>('pedido:' + template.id, {})
+  const [secret, setSecret] = useState<Record<string, string>>({})
+  const hidden = new Set(template.fields.filter((f) => f.restricted).map((f) => f.label)), fields = { ...draft, ...secret }
+  const split = (v: Record<string, string>, inside: boolean) => Object.fromEntries(Object.entries(v).filter(([k]) => hidden.has(k) === inside))
+  const setFields = (v: Record<string, string>) => { setDraft(split(v, false)); setSecret(split(v, true)) }
+  const send = useSave((repeat: boolean) => api('POST', '/requests', { templateId: template.id, employeeId: person?.id ?? null, fields, repeat }), 'Pedido enviado.', () => { forget(); onClose() })
   return (
     <Dialog title={template.name} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); send.mutate(false) }}>
@@ -530,8 +569,8 @@ export function ProcessPage() {
 
 /** Conversa entre quem pediu e quem cuida das etapas. */
 function Talk({ id, comments }: { id: string; comments: Said[] }) {
-  const [body, setBody] = useState('')
-  const send = useSave((text: string) => api('POST', `/processes/${id}/comments`, { body: text }), 'Mensagem enviada.', () => setBody(''))
+  const [body, setBody, forget] = useDraft('processo:' + id, '')
+  const send = useSave((text: string) => api('POST', `/processes/${id}/comments`, { body: text }), 'Mensagem enviada.', forget)
   return (
     <section className="panel">
       <h2>Conversa</h2>

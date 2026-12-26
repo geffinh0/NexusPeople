@@ -4,6 +4,7 @@ import * as m from 'motion/react-m'
 import { useEffect, useState } from 'react'
 import { Link, Outlet, useLocation } from 'react-router'
 import { api, type Session } from './api'
+import { forgetDrafts } from './draft'
 import { Avatar } from './botany'
 import { DURATION, EASE, SPRING, useReveal } from './motion'
 import { useAreas, type Area } from './nav'
@@ -97,7 +98,7 @@ export function Shell({ session }: { session: Session }) {
               <Link to="/conta" className="icon" aria-label="Minha conta" title="Minha conta"><UserRound size={17} /></Link>
               <button type="button" className="icon" title={prefs.theme === 'noite' ? 'Usar cores claras' : 'Usar cores escuras'} aria-label={prefs.theme === 'noite' ? 'Usar cores claras' : 'Usar cores escuras'} onClick={() => setPrefs({ theme: prefs.theme === 'noite' ? 'dia' : 'noite' })}>{prefs.theme === 'noite' ? <Sun size={17} /> : <Moon size={17} />}</button>
               <button type="button" className="icon" title="Menos movimento" aria-label="Menos movimento" aria-pressed={prefs.motion === 'reduzido'} onClick={() => setPrefs({ motion: prefs.motion === 'reduzido' ? 'completo' : 'reduzido' })}><Wind size={17} /></button>
-              <button type="button" className="icon" title="Sair" aria-label="Sair" onClick={() => api('DELETE', '/session').then(reset)}><LogOut size={17} /></button>
+              <button type="button" className="icon" title="Sair" aria-label="Sair" onClick={() => api('DELETE', '/session').then(() => { forgetDrafts(); reset() })}><LogOut size={17} /></button>
             </div>
           </div>
         </div>

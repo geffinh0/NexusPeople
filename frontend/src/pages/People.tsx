@@ -7,9 +7,11 @@ import { useAddress } from '../params'
 import { api, ApiError, useApi, useCan, useSave, useStructure, type FieldType, type Source, type StructureKind } from '../api'
 import { ago, formatDate, parseMoney, plural, STATUS, STATUS_FILTER, STATUS_INPUT, statusTone, today } from '../format'
 import { Avatar } from '../botany'
+import { Pick, PickAll, SelectionBar, useSelection } from '../bulk'
+import { PeopleActions, PeopleDialog, useSchedules } from './BulkPeople'
 import { Button, Empty, ErrorNote, Input, Loaded, PageHead, Select, Status } from '../ui'
 
-interface Row { id: string; fullName: string; status: string; hiredOn: string | null; department: string | null; unit: string | null; position: string | null; conflicts: number; sources: number; updatedAt: string; missing: string }
+interface Row { id: string; fullName: string; status: string; hiredOn: string | null; department: string | null; unit: string | null; position: string | null; conflicts: number; sources: number; updatedAt: string; missing: string; differs: string }
 const PAGE = 50
 /** Filtros que só chegam por um indicador. */
 const CONTEXT: [string, string[]][] = [['Admissão de', ['hiredFrom', 'hiredTo']], ['Desligamento de', ['terminatedFrom', 'terminatedTo']], ['No quadro em', ['onDate']], ['Um só cargo', ['position']], ['Sem data de admissão ou desligamento', ['undated']], ['Fora do último arquivo da fonte', ['absentFrom']]]
@@ -36,6 +38,15 @@ export function People() {
   const page = Number(params.get('page') ?? 0)
   const [cards, setCards] = useState(localStorage.getItem('nexus-pessoas') === 'cartoes')
   const show = (value: boolean) => { setCards(value); localStorage.setItem('nexus-pessoas', value ? 'cartoes' : 'tabela') }
+  const schedules = useSchedules()
+  const selection = useSelection()
+  const [action, setAction] = useState<Parameters<typeof PeopleDialog>[0]['action']>()
+  const everyone = useSave(async () => {
+    const found: Row[] = []
+    for (let n = 0; n * PAGE < Math.min(query.data!.total, 500); n++) { const p = new URLSearchParams(params); p.set('page', String(n)); found.push(...(await api<{ items: Row[] }>('GET', '/people?' + p)).items) }
+    selection.toggle(found.map((r) => ({ id: r.id, name: r.fullName })), true)
+  })
+  const picks = can('PEOPLE_EDIT') || can('TASKS_USE') || can('PEOPLE_RESOLVE')
   const filtered = [...params.keys()].some((k) => k !== 'page')
   const options = (kind: StructureKind): [string, string][] => structure.data?.[kind].map((i) => [i.id, i.name]) ?? []
 
@@ -47,6 +58,7 @@ export function People() {
         <Select label="Situação" empty="Todas" options={Object.entries(STATUS_FILTER)} value={params.get('status') ?? ''} onChange={(e) => set('status', e.target.value)} />
         <Select label="Departamento" empty="Todos" options={options('DEPARTMENTS')} value={params.get('department') ?? ''} onChange={(e) => set('department', e.target.value)} />
         <Select label="Unidade" empty="Todas" options={options('UNITS')} value={params.get('unit') ?? ''} onChange={(e) => set('unit', e.target.value)} />
+        {!!schedules.data?.length && <Select label="Jornada" empty="Todas" options={schedules.data.map((s) => [s, s])} value={params.get('schedule') ?? ''} onChange={(e) => set('schedule', e.target.value)} />}
         {sources.data && <Select label="Fonte" empty="Todas" options={sources.data.map((s) => [s.id, s.name])} value={params.get('source') ?? ''} onChange={(e) => set('source', e.target.value)} />}
         {CONTEXT.filter(([, keys]) => keys.some((k) => params.get(k))).map(([text, keys]) => (
           <Button key={text} onClick={() => setParams((p) => { [...keys, 'page'].forEach((k) => p.delete(k)); return p })}>{text} {keys.map((k) => params.get(k)).filter(Boolean).map((v) => (/^\d{4}-/.test(v!) ? formatDate(v!) : '')).join(' a ')} ×</Button>
@@ -64,6 +76,8 @@ export function People() {
           <>
             <div className="count-line"><p className="count">{plural(total, 'colaborador', 'colaboradores')}</p>
               <div className="views" role="group" aria-label="Como mostrar"><button type="button" aria-pressed={!cards} onClick={() => show(false)}><List size={16} aria-hidden="true" />Tabela</button><button type="button" aria-pressed={cards} onClick={() => show(true)}><LayoutGrid size={16} aria-hidden="true" />Cartões</button></div></div>
+            {picks && <SelectionBar selection={selection} label={['pessoa selecionada', 'pessoas selecionadas']} extra={selection.size < total && total > PAGE && total <= 500 && <Button kind="quiet" busy={everyone.isPending} onClick={() => everyone.mutate(undefined)}>Selecionar todas as {total}</Button>}><PeopleActions onPick={setAction} /></SelectionBar>}
+            <ErrorNote error={everyone.error} />
             {cards ? (
               <ul className="people">{items.map((r) => (
                 <li key={r.id}><Link to={'/pessoas/' + r.id}>
@@ -72,14 +86,15 @@ export function People() {
                 </Link></li>))}</ul>
             ) : <div className="table-wrap">
               <table>
-                <thead><tr><th>Nome</th><th>Departamento</th><th>Unidade</th><th>Admissão</th><th>Situação</th><th>Fontes</th><th>Atualizado</th></tr></thead>
+                <thead><tr>{picks && <th className="pick-cell"><PickAll selection={selection} targets={items.map((r) => ({ id: r.id, name: r.fullName }))} /></th>}<th>Nome</th><th>Departamento</th><th>Unidade</th><th>Admissão</th><th>Situação</th><th>Fontes</th><th>Atualizado</th></tr></thead>
                 <tbody>
                   {items.map((r) => (
                     <tr key={r.id}>
+                      {picks && <td className="pick-cell"><Pick selection={selection} target={{ id: r.id, name: r.fullName }} /></td>}
                       <td><div className="named"><Avatar id={r.id} name={r.fullName} /><div><Link to={'/pessoas/' + r.id}><b>{r.fullName}</b></Link><small>{r.position ?? 'Cargo não informado'}</small>{params.get('incomplete') === 'true' && r.missing && <small className="late">Falta: {r.missing}</small>}</div></div></td>
                       <td>{r.department ?? '—'}</td><td>{r.unit ?? '—'}</td><td>{r.hiredOn ? formatDate(r.hiredOn) : '—'}</td>
                       <td><Status tone={statusTone(r.status)}>{STATUS[r.status]}</Status></td>
-                      <td>{r.sources} {r.conflicts > 0 && <Status tone="warn">{plural(r.conflicts, 'divergência', 'divergências')}</Status>}</td>
+                      <td>{r.sources} {r.conflicts > 0 && <Status tone="warn">{plural(r.conflicts, 'divergência', 'divergências')}</Status>}{r.conflicts > 0 && <small>{r.differs}</small>}</td>
                       <td>{ago(r.updatedAt)}</td>
                     </tr>
                   ))}
@@ -96,6 +111,7 @@ export function People() {
           </>
         )}
       </Loaded>
+      {action && <PeopleDialog action={action} selection={selection} onClose={() => setAction(undefined)} />}
     </>
   )
 }

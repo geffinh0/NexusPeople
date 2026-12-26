@@ -3,6 +3,8 @@ import { useForm } from 'react-hook-form'
 import { Link } from 'react-router'
 import { useAddress } from '../params'
 import { api, download, useApi, useCan, useSave, useStructure, type StructureKind } from '../api'
+import { BulkStatus, useBulk } from '../bulk'
+import { PersonPicker } from './People'
 import { ago, formatDate, formatDateTime, plural } from '../format'
 import { Button, Dialog, Empty, ErrorNote, Field, Input, Loaded, PageHead, Select, Status } from '../ui'
 
@@ -126,9 +128,59 @@ function DocumentDialog({ doc: d, onClose }: { doc: Doc; onClose: () => void }) 
   )
 }
 
+interface Sheet { key: string; file: File; person?: { id: string; name: string } }
+
+/** Um arquivo por pessoa. O número no nome do arquivo é procurado como matrícula; nome de pessoa nunca identifica ninguém. */
+function ManyDocuments({ onClose }: { onClose: () => void }) {
+  const categories = useCategories()
+  const bulk = useBulk()
+  const [category, setCategory] = useState('')
+  const [sheets, setSheets] = useState<Sheet[]>([])
+  const read = useSave(async (files: File[]) => {
+    const next: Sheet[] = []
+    for (const [i, file] of files.entries()) {
+      const people = new Map<string, string>()
+      for (const number of new Set(file.name.replace(/\.\w+$/, '').match(/[A-Za-z]*\d{3,}/g) ?? [])) {
+        const { items } = await api<{ items: { id: string; fullName: string }[] }>('GET', '/people?q=' + encodeURIComponent(number))
+        items.forEach((p) => people.set(p.id, p.fullName))
+      }
+      const [only] = people
+      next.push({ key: `${i}:${file.name}:${file.size}`, file, person: only && people.size === 1 ? { id: only[0], name: only[1] } : undefined })
+    }
+    setSheets(next)
+  })
+  const ready = sheets.filter((s) => s.person)
+  const send = async () => {
+    const result = await bulk.run(ready.map((s) => ({ id: s.key, name: s.file.name })), async (t) => {
+      const sheet = sheets.find((s) => s.key === t.id)!, body = new FormData()
+      body.set('employeeId', sheet.person!.id); body.set('categoryId', category); body.set('file', sheet.file)
+      await api('POST', '/documents', body)
+      setSheets((old) => old.filter((s) => s.key !== t.id))
+    })
+    if (result && result.failed.length === 0 && !result.stopped && ready.length === sheets.length) onClose()
+  }
+  return (
+    <Dialog title="Anexar vários documentos" onClose={() => { if (!bulk.busy) onClose() }}>
+      <form onSubmit={(e) => { e.preventDefault(); void send() }}>
+        <Select label="Categoria" required empty="Escolha…" hint="Todos os arquivos ficam nesta categoria." options={categories.data?.filter((c) => c.active).map((c) => [c.id, c.name]) ?? []} value={category} onChange={(e) => setCategory(e.target.value)} />
+        <Field label="Arquivos" hint="Até 50 por vez. Com a matrícula no nome do arquivo, como “1023 contrato.pdf”, a pessoa é encontrada sozinha; confira antes de anexar.">{(ids) => <input type="file" multiple accept={TYPES} disabled={bulk.busy || read.isPending} onChange={(e) => read.mutate([...e.target.files ?? []].slice(0, 50))} {...ids} />}</Field>
+        {read.isPending && <p role="status">Procurando as pessoas…</p>}
+        {sheets.length > 0 && <ul className="history">{sheets.map((s) => (
+          <li key={s.key}><p><b>{s.file.name}</b> <small>{size(s.file.size)}</small></p><PersonPicker label="De" value={s.person} onChange={(person) => setSheets((old) => old.map((x) => (x.key === s.key ? { ...x, person } : x)))} /></li>))}</ul>}
+        <ErrorNote error={categories.error ?? read.error} />
+        <BulkStatus bulk={bulk} />
+        <div className="form-actions"><Button type="submit" kind="primary" disabled={ready.length === 0 || read.isPending} busy={bulk.busy}>{ready.length === 0 ? 'Anexar' : `Anexar ${plural(ready.length, 'arquivo', 'arquivos')}`}</Button><Button kind="quiet" disabled={bulk.busy} onClick={onClose}>Fechar</Button></div>
+        {sheets.length > ready.length && ready.length > 0 && <p className="field-hint">{plural(sheets.length - ready.length, 'arquivo sem pessoa fica', 'arquivos sem pessoa ficam')} de fora.</p>}
+      </form>
+    </Dialog>
+  )
+}
+
 const STATE: [string, string][] = [['all', 'Todos'], ['expired', 'Vencidos'], ['expiring', 'Vencem em 30 dias']]
 
 export function Documents() {
+  const can = useCan()
+  const [many, setMany] = useState(false)
   const [params, setParams] = useAddress()
   const categories = useCategories()
   const actions = useDocumentActions()
@@ -138,7 +190,8 @@ export function Documents() {
   const query = useApi<{ items: Doc[]; total: number }>('/documents?' + params)
   return (
     <>
-      <PageHead title="Documentos" lead="Para anexar, abra a pessoa ou o processo. Cada arquivo baixado fica registrado na auditoria." />
+      <PageHead title="Documentos" lead="Para anexar, abra a pessoa ou o processo. Cada arquivo baixado fica registrado na auditoria.">{can('PEOPLE_VIEW') && (can('DOCUMENTS_ATTACH') || can('DOCUMENTS_MANAGE')) && <Button onClick={() => setMany(true)}>Anexar vários</Button>}</PageHead>
+      {many && <ManyDocuments onClose={() => setMany(false)} />}
       <div className="filters">
         <Select label="Mostrar" options={STATE} value={params.get('state') ?? 'all'} onChange={(e) => set('state', e.target.value === 'all' ? '' : e.target.value)} />
         <Select label="Categoria" empty="Todas" options={categories.data?.map((c) => [c.id, c.name]) ?? []} value={params.get('category') ?? ''} onChange={(e) => set('category', e.target.value)} />
