@@ -167,6 +167,31 @@ class AbsenceTest extends IntegrationTest {
     }
 
     @Test
+    void listaDePresencaPorTurnoETrocaDeFonteOficialDizOEfeito() {
+        var c = newCompany();
+        UUID manual = c.source("Cadastro manual"), other = c.newSource("Ponto"), it = c.structure("DEPARTMENTS", "TI");
+        var ana = c.person(manual, Map.of("FULL_NAME", "Ana", "HIRED_ON", TODAY.minusYears(2).toString(), "WORK_SCHEDULE", "Turno A", "DEPARTMENT", it.toString()));
+        var bia = c.person(manual, Map.of("FULL_NAME", "Bia", "HIRED_ON", TODAY.minusYears(2).toString(), "WORK_SCHEDULE", "turno a"));
+        c.person(manual, Map.of("FULL_NAME", "Caio", "HIRED_ON", TODAY.minusYears(2).toString(), "WORK_SCHEDULE", "Turno B"));
+        c.person(manual, Map.of("FULL_NAME", "Duda", "HIRED_ON", TODAY.plusDays(5).toString(), "WORK_SCHEDULE", "Turno A"));
+        c.post("/api/people/" + ana + "/vacations", Map.of("startsOn", TODAY.toString(), "days", 10, "collective", true)).expect(201);
+        c.post("/api/people/" + bia + "/external-ids", Map.of("sourceId", other, "externalId", "B77")).expect(204);
+        assertThat(c.get("/api/people/schedules")).hasSize(2);
+        var today = c.get("/api/people/attendance?day=" + TODAY + "&schedule=Turno A");
+        assertThat(today).hasSize(2);
+        assertThat(today.get(0).get("away").asString()).isEqualTo("Férias");
+        assertThat(today.get(1).get("registration").asString()).isEqualTo("B77");
+        assertThat(today.get(1).get("away").isNull()).isTrue();
+        assertThat(c.get("/api/people/attendance?day=" + TODAY.plusDays(5) + "&schedule=Turno A")).hasSize(3);
+        assertThat(c.get("/api/people?schedule=Turno A").get("total").asInt()).isEqualTo(3);
+        assertThat(newUser(c, Map.of("roleId", c.role("Gestor"), "departmentIds", java.util.List.of(it))).get("/api/people/attendance?day=" + TODAY)).hasSize(1);
+
+        c.put("/api/people/" + bia + "/values", Map.of("sourceId", other, "values", Map.of("WORK_SCHEDULE", "Turno C"))).expect(200);
+        assertThat(c.get("/api/people?conflicts=true").get("items").get(0).get("differs").asString()).isEqualTo("Jornada");
+        assertThat(c.get("/api/authorities/WORK_SCHEDULE/effect?source=" + other).get("people").asInt()).isEqualTo(1);
+    }
+
+    @Test
     void quemVoltaPrecisaDeNovoContrato() {
         var c = newCompany();
         UUID manual = c.source("Cadastro manual"), contract = null;

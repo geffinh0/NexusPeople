@@ -140,6 +140,21 @@ class AutomationTest extends IntegrationTest {
     }
 
     @Test
+    void automacaoNovaNaoOlhaParaTras() {
+        var c = newCompany();
+        var manual = c.source("Cadastro manual");
+        var first = create(c, rule("EMPLOYEE_CREATED", Map.of(), newTask("Primeira")));
+        c.person(manual, Map.of("FULL_NAME", "Lia"));
+        var second = create(c, rule("EMPLOYEE_CREATED", Map.of(), newTask("Segunda")));
+        automations.run();
+        assertThat(runs(c, first)).hasSize(1);
+        assertThat(runs(c, second)).as("Lia chegou antes da regra").isEmpty();
+        c.person(manual, Map.of("FULL_NAME", "Rui"));
+        automations.run();
+        assertThat(runs(c, second)).hasSize(1);
+    }
+
+    @Test
     void tarefaAtrasadaEProcessoEncerrado() {
         var c = newCompany();
         var task = id(c.post("/api/tasks", Map.of("title", "Velha", "dueOn", TODAY.minusDays(1).toString())).expect(201).body());

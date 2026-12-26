@@ -40,8 +40,12 @@ class Planner {
                          Map<String, List<UUID>> byName, Map<UUID, Map<EmployeeField, String>> reported,
                          Map<UUID, String> cpfs, Map<UUID, String> salaries) {}
 
-    /** Requer a transação da empresa. */
-    Plan plan(UUID sourceId, List<Table.Row> rows, Options options) {
+    /**
+     * Requer a transação da empresa.
+     *
+     * @param past a folha é de um mês anterior ao da última desta fonte: só os salários interessam, para o histórico
+     */
+    Plan plan(UUID sourceId, List<Table.Row> rows, Options options, boolean past) {
         var fields = new LinkedHashMap<Integer, EmployeeField>();
         Integer idColumn = null;
         for (var c : options.columns().entrySet()) {
@@ -73,13 +77,14 @@ class Planner {
         markPastPeriods(lines);
         markRepeated(lines, cells);
         var usedNames = new HashMap<String, Integer>();
-        for (var line : lines) if (line.outcome == null && line.current == null) match(line, known, options, usedNames);
+        for (var line : lines) if (line.outcome == null && line.current == null) match(line, known, options, usedNames, past);
         refuseSamePerson(lines);
         for (var line : lines) if (line.current != null) followCurrent(line);
+        if (past) lines.forEach(Planner::keepOnlySalary);
 
         var present = new HashSet<UUID>();
         lines.forEach(l -> { if (l.employeeId != null) present.add(l.employeeId); if (l.externalId != null) present.add(known.byExternalId().get(l.externalId)); });
-        var absent = known.externalIds().keySet().stream().filter(id -> !present.contains(id))
+        var absent = known.externalIds().keySet().stream().filter(id -> !past && !present.contains(id))
                 .map(id -> new Plan.Absent(id, known.names().get(id))).sorted(Comparator.comparing(Plan.Absent::name)).toList();
         var unknownList = new EnumMap<EmployeeField, List<Plan.Unknown>>(EmployeeField.class);
         unknown.forEach((f, texts) -> unknownList.put(f, texts.entrySet().stream().map(e -> new Plan.Unknown(e.getKey(), e.getValue()))
@@ -88,6 +93,22 @@ class Planner {
         translated.forEach((f, texts) -> translatedList.put(f, texts.values().stream()
                 .sorted(Comparator.comparing(Plan.Translated::lines).reversed().thenComparing(Plan.Translated::text)).limit(200).toList()));
         return new Plan(lines, unknownList, translatedList, absent.stream().limit(100).toList(), absent.stream().map(Plan.Absent::id).toList(), known.externalIds().size());
+    }
+
+    private static void keepOnlySalary(Plan.Line line) {
+        if (line.failed() || line.outcome == Plan.Outcome.PENDING || line.outcome == Plan.Outcome.SKIPPED && line.current == null) return;
+        boolean salary = !line.values.getOrDefault(EmployeeField.SALARY, "").isEmpty();
+        line.messages.clear();
+        line.changed.clear();
+        line.toCreate.clear();
+        if (line.employeeId == null || line.current != null || !salary) {
+            line.outcome = Plan.Outcome.SKIPPED;
+            line.messages.add(line.employeeId == null ? "Não está no cadastro, e uma folha antiga não cadastra ninguém." : line.current != null ? "Vínculo anterior: uma folha antiga só guarda o salário do vínculo mais recente." : "Sem salário.");
+            return;
+        }
+        line.outcome = Plan.Outcome.UPDATE;
+        line.changed.add(EmployeeField.SALARY);
+        line.messages.add("O salário entra no histórico desse mês. O cadastro não muda.");
     }
 
     /** Rodapé de folha: "Total", "Total geral: 48 funcionários", "TOTAIS". */
@@ -226,7 +247,7 @@ class Planner {
             for (var line : group) line.fail("Mais de uma linha é da mesma pessoa: " + String.join(", ", group.stream().map(l -> String.valueOf(l.number)).toList()) + ".");
     }
 
-    private void match(Plan.Line line, Known known, Options options, Map<String, Integer> usedNames) {
+    private void match(Plan.Line line, Known known, Options options, Map<String, Integer> usedNames, boolean past) {
         var decision = options.decisions().get(line.number);
         String cpf = line.values.get(EmployeeField.CPF);
         UUID byId = line.externalId == null ? null : known.byExternalId().get(line.externalId);
@@ -239,7 +260,7 @@ class Planner {
         String name = line.values.get(EmployeeField.FULL_NAME);
         UUID found = byId != null ? byId : byCpf != null && (line.externalId == null || !known.externalIds().containsKey(byCpf)) ? byCpf : null;
         if (found != null) {
-            if (name == null || similar(name, known.names().get(found))) { update(line, found, known); return; }
+            if (name == null || similar(name, known.names().get(found))) { update(line, found, known, past || decision != null && decision.action() == Options.Action.LINK && found.equals(decision.employeeId())); return; }
             line.candidates.add(new Plan.Candidate(found, known.names().get(found)));
             pendingOr(line, decision, known, (byId != null ? "Esta matrícula é de " : "Este CPF é de ") + known.names().get(found) + ", mas a linha traz outro nome. É a mesma pessoa?", false);
             return;
@@ -274,13 +295,23 @@ class Planner {
         if (decision == null) line.outcome = Plan.Outcome.PENDING;
         else if (decision.action() == Options.Action.SKIP) line.outcome = Plan.Outcome.SKIPPED;
         else if (decision.action() == Options.Action.CREATE && mayCreate) line.outcome = Plan.Outcome.CREATE;
-        else if (decision.action() == Options.Action.LINK && line.candidates.stream().anyMatch(c -> c.id().equals(decision.employeeId()))) update(line, decision.employeeId(), known);
+        else if (decision.action() == Options.Action.LINK && line.candidates.stream().anyMatch(c -> c.id().equals(decision.employeeId()))) update(line, decision.employeeId(), known, true);
         else line.outcome = Plan.Outcome.PENDING;
     }
 
-    private void update(Plan.Line line, UUID employeeId, Known known) {
+    /** @param confirmed alguém já disse que a pessoa da linha é esta, ou a pergunta não cabe */
+    private void update(Plan.Line line, UUID employeeId, Known known, boolean confirmed) {
         line.employeeId = employeeId;
         var before = known.reported().getOrDefault(employeeId, Map.of());
+        if (comesBack(line, before)) {
+            String left = before.get(EmployeeField.TERMINATED_ON);
+            line.messages.add("Esta fonte já tinha informado o desligamento" + (left == null ? "" : " em " + brazilian(left)) + ", e o arquivo traz a pessoa sem ele. Pode ser um arquivo antigo.");
+            if (!confirmed) {
+                line.candidates.add(new Plan.Candidate(employeeId, known.names().get(employeeId)));
+                line.outcome = Plan.Outcome.PENDING;
+                return;
+            }
+        }
         String left = before.get(EmployeeField.TERMINATED_ON), hired = line.values.getOrDefault(EmployeeField.HIRED_ON, "");
         if (left != null && hired.compareTo(left) > 0 && line.values.getOrDefault(EmployeeField.TERMINATED_ON, "").isEmpty()) {
             line.values.put(EmployeeField.TERMINATED_ON, ""); // readmissão: o vínculo antigo vai para o histórico
@@ -300,6 +331,15 @@ class Planner {
         line.changed.addAll(line.toCreate.keySet());
         boolean newLink = line.externalId != null && !known.byExternalId().containsKey(line.externalId);
         line.outcome = line.changed.isEmpty() && !newLink ? Plan.Outcome.UNCHANGED : Plan.Outcome.UPDATE;
+    }
+
+    /** A linha desfaz um desligamento sem trazer uma admissão nova. Uma readmissão tem admissão posterior à saída. */
+    private static boolean comesBack(Plan.Line line, Map<EmployeeField, String> before) {
+        String left = before.get(EmployeeField.TERMINATED_ON), status = line.values.get(EmployeeField.STATUS), leaves = line.values.get(EmployeeField.TERMINATED_ON);
+        if (left == null && !"TERMINATED".equals(before.get(EmployeeField.STATUS)) || leaves != null && !leaves.isEmpty()) return false;
+        String hired = line.values.getOrDefault(EmployeeField.HIRED_ON, ""), started = before.getOrDefault(EmployeeField.HIRED_ON, "");
+        if (!hired.isEmpty() && (left != null ? hired.compareTo(left) > 0 : !started.isEmpty() && hired.compareTo(started) > 0)) return false;
+        return status != null && !status.equals("TERMINATED") && !status.equals("WITHDRAWN") || leaves != null;
     }
 
     private Known known(UUID sourceId) {

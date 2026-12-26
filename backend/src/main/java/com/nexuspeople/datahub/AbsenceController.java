@@ -42,7 +42,8 @@ public class AbsenceController {
     /** @param returnedOn primeiro dia de volta ao trabalho */
     record Leave(UUID id, LocalDate startsOn, LocalDate expectedReturn, LocalDate returnedOn) {}
     record Absences(List<Period> periods, List<Vacation> vacations, List<Leave> leaves) {}
-    record VacationInput(@Min(1) @Max(60) int number, @NotNull(message = "Informe o início.") LocalDate startsOn, @Min(value = 5, message = "Cada parte das férias tem ao menos 5 dias.") @Max(value = 30, message = "São no máximo 30 dias.") int days,
+    /** @param number nulo escolhe o período mais antigo em aberto, como nas férias coletivas */
+    record VacationInput(@Min(1) @Max(60) Integer number, @NotNull(message = "Informe o início.") LocalDate startsOn, @Min(value = 5, message = "Cada parte das férias tem ao menos 5 dias.") @Max(value = 30, message = "São no máximo 30 dias.") int days,
                          @Min(0) @Max(value = 10, message = "Só um terço das férias pode ser vendido.") int soldDays, boolean collective) {}
     record PeriodInput(@Min(0) @Max(30) int entitled, boolean settled) {}
     record LeaveInput(@NotNull(message = "Escolha o motivo.") Kind kind, @NotNull(message = "Informe o início.") LocalDate startsOn, LocalDate expectedReturn, LocalDate returnedOn) {}
@@ -131,7 +132,8 @@ public class AbsenceController {
     @ResponseStatus(HttpStatus.CREATED)
     public Saved addVacation(@PathVariable UUID id, @Valid @RequestBody VacationInput body) {
         lock(id);
-        var period = periods(id).stream().filter(p -> p.number() == body.number()).findFirst().orElseThrow(() -> ApiException.invalid("Este período aquisitivo ainda não começou ou falta a admissão no cadastro."));
+        var period = periods(id).stream().filter(p -> body.number() == null ? !p.lost() && !p.settled() && p.used() < p.entitled() : p.number() == body.number()).min(java.util.Comparator.comparing(Period::number))
+                .orElseThrow(() -> ApiException.invalid(body.number() == null ? "Não há período de férias em aberto, ou falta a admissão no cadastro." : "Este período aquisitivo ainda não começou ou falta a admissão no cadastro."));
         if (period.lost()) throw ApiException.conflict("Este período não deu direito a férias.");
         if (period.settled()) throw ApiException.conflict("Este período está marcado como quitado.");
         int left = period.entitled() - period.used();
@@ -139,7 +141,7 @@ public class AbsenceController {
         if (body.soldDays() * 3 > period.entitled()) throw ApiException.invalid("Só um terço das férias pode ser vendido.");
         if (!body.startsOn().isAfter(period.endsOn()) && !body.collective())
             throw ApiException.invalid("O período só se completa em " + brazilian(period.endsOn()) + ". Para férias coletivas ou antecipadas, marque a opção.");
-        var parts = db.sql("select v.days from vacation v join employee e on e.id = v.employee_id and e.hired_on = v.hired_on where v.employee_id = :id and v.number = :number").param("id", id).param("number", body.number()).query(Integer.class).list();
+        var parts = db.sql("select v.days from vacation v join employee e on e.id = v.employee_id and e.hired_on = v.hired_on where v.employee_id = :id and v.number = :number").param("id", id).param("number", period.number()).query(Integer.class).list();
         if (parts.size() >= 3) throw ApiException.invalid("As férias podem ser divididas em até três partes.");
         boolean last = parts.size() == 2 || body.days() + body.soldDays() == left;
         if (last && period.entitled() >= 14 && body.days() < 14 && parts.stream().allMatch(d -> d < 14)) throw ApiException.invalid("Uma das partes precisa ter ao menos 14 dias.");
@@ -147,7 +149,7 @@ public class AbsenceController {
         UUID saved = db.sql("""
                 insert into vacation (tenant_id, employee_id, hired_on, number, starts_on, days, sold_days, created_by)
                 select tenant_id, id, hired_on, :number, :starts, :days, :sold, ctx_user() from employee where id = :id returning id""")
-                .param("id", id).param("number", body.number()).param("starts", body.startsOn()).param("days", body.days()).param("sold", body.soldDays()).query(UUID.class).single();
+                .param("id", id).param("number", period.number()).param("starts", body.startsOn()).param("days", body.days()).param("sold", body.soldDays()).query(UUID.class).single();
         announce(id);
         audit.record("VACATION_ADDED", "PERSON", id, Map.of("startsOn", body.startsOn().toString(), "days", body.days()));
         var warnings = new java.util.ArrayList<String>();

@@ -33,6 +33,7 @@ public class SourceController {
                  @Min(value = 1, message = "O prazo de atualização mínimo é 1 dia.") @Max(value = 3650, message = "Prazo de atualização muito longo.") Integer freshnessDays,
                  @Size(max = 2000) String notes, @NotNull Boolean active) {}
     record Authority(EmployeeField field, String label, boolean sensitive, UUID sourceId) {}
+    record Effect(long people) {}
     record AuthorityInput(UUID sourceId) {}
 
     static final String STALE = "(s.freshness_days is not null and s.last_received_at < now() - make_interval(days => s.freshness_days))";
@@ -83,6 +84,16 @@ public class SourceController {
     public List<Authority> authorities() {
         var current = hub.authorities();
         return Arrays.stream(EmployeeField.values()).map(f -> new Authority(f, f.label, f.sensitive, current.get(f))).toList();
+    }
+
+    /** Quantas pessoas passam a mostrar outro valor se esta fonte virar a oficial do campo. */
+    @GetMapping("/api/authorities/{field}/effect")
+    @PreAuthorize("hasAuthority('SOURCES_MANAGE')")
+    @Transactional(readOnly = true)
+    public Effect effect(@PathVariable EmployeeField field, @RequestParam UUID source) {
+        return new Effect(db.sql("""
+                select count(*) from employee_claim c join employee_claim o on o.employee_id = c.employee_id and o.field = c.field and o.selected
+                where c.field = :field and c.source_id = :source and not c.selected and o.compare_key <> c.compare_key""").param("field", field.name()).param("source", source).query(Long.class).single());
     }
 
     @PutMapping("/api/authorities/{field}")

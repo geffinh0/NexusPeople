@@ -26,6 +26,7 @@ class ConnectorTest extends IntegrationTest {
     private static final String BIA = "{\"matricula\":\"2\",\"nome\":\"Bia Reis\",\"admissao\":\"2023-05-10\",\"salario\":1234.5,\"setor\":{\"nome\":\"TI\"},\"tags\":[{\"a\":1}]}";
 
     @Autowired ConnectorService connectors;
+    @Autowired com.nexuspeople.automation.AutomationService automations;
     private HttpServer server;
     private final List<String> requests = Collections.synchronizedList(new ArrayList<>());
     private volatile Function<HttpExchange, String> api = x -> "[" + ANA + "," + BIA + "]";
@@ -122,6 +123,37 @@ class ConnectorTest extends IntegrationTest {
         assertThat(c.get("/api/people/" + id(people.get(0))).toString()).contains("\"API\"");
         connectors.runDue(); // já reagendada: nada a fazer
         assertThat(view(c, source).get("runs")).hasSize(2);
+    }
+
+    @Test
+    void saudeDasIntegracoesMostraFalhaAtrasoEFalhaRepetidaNaoRepeteATarefa() {
+        var c = newCompany();
+        var source = apiSource(c);
+        save(c, source, config(url("/f"), Map.of()), null, null).expect(204);
+        map(c, source);
+        save(c, source, config(url("/f"), Map.of()), null, 6).expect(204);
+        assertThat(c.get("/api/integrations/health").get(0).get("state").asString()).isEqualTo("OK");
+        c.post("/api/automations", Map.of("name", "Falha", "active", true, "trigger", "CONNECTOR_FAILED", "config", Map.of(),
+                "actions", List.of(Map.of("type", "CREATE_TASK", "text", "Ver a integração", "days", 1)))).expect(201);
+        status = 403;
+        for (int i = 0; i < 3; i++) { makeDue(source); connectors.runDue(); automations.run(); }
+        var tasks = c.get("/api/tasks?scope=all").get("items");
+        assertThat(tasks).hasSize(1);
+        var health = c.get("/api/integrations/health").get(0);
+        assertThat(health.get("state").asString()).isEqualTo("FAILING");
+        assertThat(health.get("error").asString()).contains("recusou a credencial");
+        assertThat(newUser(c, Map.of("roleId", c.role("Analista"))).get("/api/integrations/health").get(0).get("error").isNull()).isTrue();
+        c.post("/api/tasks/" + tasks.get(0).get("id").asString() + "/status", Map.of("status", "DONE")).expect(204);
+        makeDue(source); connectors.runDue(); automations.run();
+        assertThat(c.get("/api/tasks?scope=all").get("items")).as("falhou de novo depois de resolvida").hasSize(1);
+
+        tx.executeWithoutResult(t -> {
+            scope.enter(null, tenantOf(source), false);
+            db.sql("update data_source set freshness_days = 2, last_received_at = now() - interval '5 days' where id = :s").param("s", source).update();
+        });
+        connectors.warnStale();
+        connectors.warnStale();
+        assertThat(c.get("/api/notifications").toString().split("passou do prazo", -1)).as("avisa uma vez").hasSize(2);
     }
 
     @Test

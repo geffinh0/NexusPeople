@@ -24,7 +24,7 @@ import java.util.UUID;
 @RequestMapping("/api/imports")
 public class ImportController {
     record Created(UUID id) {}
-    record PreviewRequest(Options options, Plan.Outcome only, int page) {}
+    record PreviewRequest(Options options, Plan.Outcome only, int page, YearMonth referenceMonth) {}
     record RevealRequest(@NotNull Options options, @NotNull @Size(max = 200) List<Integer> lines) {}
     /** @param referenceMonth de qual mês é a folha, quando o arquivo traz salário */
     record RunRequest(@NotNull Options options, boolean saveTemplate, YearMonth referenceMonth) {}
@@ -87,7 +87,7 @@ public class ImportController {
     @PostMapping("/{id}/preview")
     @PreAuthorize("hasAuthority('IMPORTS_RUN')")
     public ImportService.Preview preview(@PathVariable UUID id, @RequestBody PreviewRequest body) {
-        return imports.preview(id, body.options(), body.only(), body.page());
+        return imports.preview(id, body.options(), body.only(), body.page(), body.referenceMonth());
     }
 
     @PostMapping("/{id}/sensitive")

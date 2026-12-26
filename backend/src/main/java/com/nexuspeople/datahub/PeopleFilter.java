@@ -18,11 +18,12 @@ import java.util.UUID;
  *
  * @param status     situação de hoje, pelas datas; PRESENT reúne ativos e afastados
  * @param onDate     quem fazia parte do quadro no fim desse dia, pelas datas de admissão e desligamento
+ * @param schedule   jornada ou turno, como está escrito no cadastro
  * @param absentFrom fonte cujo último arquivo deixou de trazer a pessoa
  */
 public record PeopleFilter(String q, String status, UUID department, UUID unit, UUID position, UUID costCenter, UUID source, UUID importId,
                            Boolean conflicts, Boolean incomplete, Boolean undated, LocalDate hiredFrom, LocalDate hiredTo,
-                           LocalDate terminatedFrom, LocalDate terminatedTo, LocalDate onDate, UUID absentFrom) {
+                           LocalDate terminatedFrom, LocalDate terminatedTo, LocalDate onDate, UUID absentFrom, String schedule) {
     /** Situação de hoje, pelas datas. O campo status sozinho não conta: ele não sabe que uma admissão ainda vai acontecer. */
     public static final String SITUATION = "employee_situation(e.status, e.hired_on, e.terminated_on, brazil_today())";
     /** Quem está no quadro hoje. */
@@ -39,7 +40,7 @@ public record PeopleFilter(String q, String status, UUID department, UUID unit, 
     public static PeopleFilter of(UUID department, UUID unit) { return of(null, department, unit); }
 
     public static PeopleFilter of(String status, UUID department, UUID unit) {
-        return new PeopleFilter(null, status, department, unit, null, null, null, null, false, false, false, null, null, null, null, null, null);
+        return new PeopleFilter(null, status, department, unit, null, null, null, null, false, false, false, null, null, null, null, null, null, null);
     }
 
     /** O que falta no cadastro, em palavras. O CPF só conta para quem pode preenchê-lo. */
@@ -69,6 +70,7 @@ public record PeopleFilter(String q, String status, UUID department, UUID unit, 
         if (source != null) where.append(" and exists (select 1 from employee_claim c where c.employee_id = e.id and c.source_id = :source)");
         if (importId != null) where.append(" and exists (select 1 from import_person i where i.employee_id = e.id and i.import_id = :import)");
         if (absentFrom != null) where.append(" and exists (select 1 from source_absence a where a.employee_id = e.id and a.source_id = :absentFrom)");
+        if (schedule != null && !schedule.isBlank()) where.append(" and exists (select 1 from employee_claim c where c.employee_id = e.id and c.field = 'WORK_SCHEDULE' and c.selected and lower(c.value) = lower(:schedule))");
         if (conflicts) where.append(" and e.open_conflicts <> '{}'");
         if (incomplete) where.append(" and ").append(incompleteSql());
         if (undated) where.append(" and ").append(UNDATED);
@@ -112,6 +114,7 @@ public record PeopleFilter(String q, String status, UUID department, UUID unit, 
         params.put("terminatedTo", terminatedTo);
         params.put("onDate", onDate);
         params.put("absentFrom", absentFrom);
+        params.put("schedule", schedule);
         return params;
     }
 

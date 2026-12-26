@@ -145,7 +145,7 @@ class AssistantTools {
     private Object count(JsonNode in, Trace trace) {
         var q = read(in, Count.class);
         var filter = new PeopleFilter(null, q.status(), q.department(), q.unit(), q.position(), null, null, null, q.conflicts(), q.incomplete(), false,
-                q.hiredFrom(), q.hiredTo(), q.terminatedFrom(), q.terminatedTo(), null, null);
+                q.hiredFrom(), q.hiredTo(), q.terminatedFrom(), q.terminatedTo(), null, null, null);
         var url = new LinkedHashMap<String, Object>();
         for (var p : in.properties()) if (!p.getKey().equals("groupBy") && !p.getValue().isNull() && !p.getValue().asString().equals("false")) url.put(p.getKey(), p.getValue().asString());
         boolean grouped = q.groupBy() != null && !q.groupBy().isEmpty();

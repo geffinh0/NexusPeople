@@ -39,8 +39,8 @@ public class AutomationService {
     private static final Logger LOG = LoggerFactory.getLogger(AutomationService.class);
     private static final ZoneId BRAZIL = ZoneId.of("America/Sao_Paulo");
 
-    record Automation(UUID id, String name, Rule.Trigger trigger, Rule.Config config, List<Rule.Action> actions, UUID runAs) {}
-    private record Event(long id, String kind, UUID subjectId, String detail, UUID automationId, String batch) {}
+    record Automation(UUID id, String name, Rule.Trigger trigger, Rule.Config config, List<Rule.Action> actions, UUID runAs, java.time.OffsetDateTime activeSince) {}
+    private record Event(long id, String kind, UUID subjectId, String detail, UUID automationId, String batch, java.time.OffsetDateTime createdAt) {}
     private record Pending(UUID id, UUID automationId, UUID subjectId, UUID runAs) {}
     private record Subject(UUID employeeId, String link) {}
 
@@ -86,14 +86,14 @@ public class AutomationService {
     /** Fatos → execuções pendentes. Lotes inteiros de uma vez, para poder contar quantos casos cada lote traz. */
     private void match() {
         var events = db.sql("""
-                select id, kind, subject_id, detail, automation_id, batch from automation_event where processed_at is null and batch in
+                select id, kind, subject_id, detail, automation_id, batch, created_at from automation_event where processed_at is null and batch in
                   (select batch from automation_event where processed_at is null group by batch order by min(id) limit 50) order by id for update""")
                 .query(Event.class).list();
         if (events.isEmpty()) return;
         var automations = automations("where active");
         var matches = new HashMap<List<Object>, List<Event>>();
         for (var a : automations) {
-            var candidates = events.stream().filter(e -> e.automationId() == null ? e.kind().equals(a.trigger().name()) : e.automationId().equals(a.id()))
+            var candidates = events.stream().filter(e -> e.automationId() == null ? e.kind().equals(a.trigger().name()) && !e.createdAt().isBefore(a.activeSince()) : e.automationId().equals(a.id()))
                     .filter(e -> relevant(a, e)).toList();
             var allowed = employees(a, candidates);
             for (var e : candidates) if (allowed == null || allowed.contains(e.subjectId())) matches.computeIfAbsent(List.of(a, e.batch()), k -> new ArrayList<>()).add(e);
@@ -145,7 +145,7 @@ public class AutomationService {
                 var a = automations("where id = :id", p.automationId()).getFirst();
                 var done = new ArrayList<String>();
                 var subject = subject(a.trigger(), p.subjectId());
-                for (var action : a.actions()) done.add(perform(a, action, subject));
+                for (var action : a.actions()) done.add(perform(a, action, subject, p.subjectId()));
                 finish(p.id(), "DONE", String.join(" ", done));
             }));
         } catch (RuntimeException e) {
@@ -168,14 +168,19 @@ public class AutomationService {
         notifications.sendOnce(user, "automation:" + automation + ":" + LocalDate.now(BRAZIL), text, "/automacoes/" + automation);
     }
 
-    private String perform(Automation a, Rule.Action action, Subject subject) {
+    private String perform(Automation a, Rule.Action action, Subject subject, UUID fact) {
         return switch (action.type()) {
             case CREATE_TASK -> {
+                // Uma conexão fora do ar falha a cada tentativa: a tarefa aberta na primeira já cobre as outras.
+                String key = a.trigger() == Rule.Trigger.CONNECTOR_FAILED ? a.id() + ":" + fact + ":" + action.text() : null;
+                if (key != null && db.sql("select exists (select 1 from task where automation_key = :key and status not in ('DONE', 'CANCELLED'))").param("key", key).query(Boolean.class).single())
+                    yield "A tarefa da falha anterior continua aberta.";
                 String origin = "Criada pela automação " + a.name() + ".";
                 String description = action.description() == null || action.description().isBlank() ? origin : action.description().trim() + "\n\n" + origin;
-                tasks.create(new TaskService.Draft(action.text(), description, action.priority() == null ? TaskService.Priority.NORMAL : action.priority(),
+                UUID task = tasks.create(new TaskService.Draft(action.text(), description, action.priority() == null ? TaskService.Priority.NORMAL : action.priority(),
                         db.sql("select to_business_day(brazil_today() + :days, 1, ctx_tenant(), (select unit_id from employee where id = :employee))")
                                 .param("days", action.days()).param("employee", subject.employeeId(), java.sql.Types.OTHER).query(LocalDate.class).single(), null, action.assigneeId(), List.of(), List.of(), subject.employeeId(), false), null, null);
+                if (key != null) db.sql("update task set automation_key = :key where id = :id").param("key", key).param("id", task).update();
                 yield "Tarefa criada.";
             }
             case START_PROCESS -> {
@@ -226,6 +231,6 @@ public class AutomationService {
         return db.sql("select * from automation " + where).param("id", id.length == 0 ? null : id[0], java.sql.Types.OTHER)
                 .query((rs, i) -> new Automation(rs.getObject("id", UUID.class), rs.getString("name"), Rule.Trigger.valueOf(rs.getString("trigger")),
                         json.readValue(rs.getString("config"), Rule.Config.class), json.readValue(rs.getString("actions"), new TypeReference<>() {}),
-                        rs.getObject("run_as", UUID.class))).list();
+                        rs.getObject("run_as", UUID.class), rs.getObject("active_since", java.time.OffsetDateTime.class))).list();
     }
 }

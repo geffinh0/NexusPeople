@@ -76,12 +76,31 @@ class RegressionTest extends IntegrationTest {
         assertThat(months.get(1).get("payroll").get("estimated").asInt()).isZero();
     }
 
+    @Test
+    void folhaAntigaSoAlimentaOHistorico() {
+        var c = newCompany();
+        var folha = c.newSource("Folha");
+        var now = YearMonth.now(ZoneId.of("America/Sao_Paulo"));
+        payroll(c, folha, "Nome;Matrícula;Admissão;Demissão;Salário\nAna;1;10/01/2020;;5000\nBeto;2;10/01/2020;;5000\nCaio;3;10/01/2020;;5000\nDora;4;10/01/2020;" + now.atDay(1).format(java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy")) + ";5000\n", now);
+        payroll(c, folha, "Nome;Matrícula;Admissão;Demissão;Salário\nAna Velha;1;10/01/2020;;3000\nBeto;2;10/01/2020;;3000\nCaio;3;10/01/2020;;3000\nDora;4;10/01/2020;;3000\nEva;5;10/01/2020;;3000\n", now.minusMonths(1));
+        var people = c.get("/api/people");
+        assertThat(people.get("total").asInt()).as("folha antiga não cadastra").isEqualTo(4);
+        assertThat(people.toString()).contains("TERMINATED").doesNotContain("Ana Velha");
+        assertThat(c.get("/api/analytics/payroll").get("total").asInt()).isEqualTo(15000);
+        c.post("/api/months", Map.of("month", now.minusMonths(1).toString())).expect(204);
+        assertThat(c.get("/api/months").get(0).get("payroll").get("total").asInt()).as("Dora ainda trabalhava").isEqualTo(12000);
+        var run = c.get("/api/imports").get(0);
+        assertThat(run.get("updated").asInt()).isEqualTo(4);
+        assertThat(run.get("skipped").asInt()).isEqualTo(1);
+    }
+
     private void payroll(Client c, UUID source, String csv, YearMonth month) {
         var id = id(c.upload(source, "folha.csv", csv.getBytes(StandardCharsets.UTF_8)).expect(201).body());
         var body = new HashMap<String, Object>();
         body.put("options", null);
         body.put("only", null);
         body.put("page", 0);
+        body.put("referenceMonth", month.toString());
         var options = c.post("/api/imports/" + id + "/preview", body).expect(200).body().get("options");
         c.post("/api/imports/" + id + "/run", Map.of("options", options, "saveTemplate", true, "referenceMonth", month.toString())).expect(204);
         for (int i = 0; i < 100 && List.of("DRAFT", "RUNNING", "PENDING").contains(c.get("/api/imports/" + id).get("status").asString()); i++) {

@@ -46,7 +46,8 @@ public class ImportService {
     /** @param problem o que falta para poder prosseguir; enquanto existir, não há plano */
     record Preview(UUID id, String fileName, UUID sourceId, String sourceName, OffsetDateTime sameFileAt, boolean fromTemplate,
                    List<String> sheets, Options options, List<Column> columns, String problem, Map<Plan.Outcome, Long> counts,
-                   List<LineView> lines, Map<EmployeeField, List<Plan.Unknown>> unknown, Map<EmployeeField, List<Plan.Translated>> translated, List<Plan.Absent> absent, long absentTotal) {}
+                   List<LineView> lines, Map<EmployeeField, List<Plan.Unknown>> unknown, Map<EmployeeField, List<Plan.Translated>> translated, List<Plan.Absent> absent, long absentTotal,
+                   YearMonth latestMonth) {}
     /** O que é reaproveitado no próximo arquivo. As colunas vão pelo nome, não pela posição. */
     record Template(Map<String, String> columns, Options.DateOrder dateOrder, boolean blankRemoves, Map<EmployeeField, Map<String, String>> values) {}
     private record Layout(Table table, Table.Row header, List<Table.Row> rows, List<String> names) {}
@@ -104,7 +105,7 @@ public class ImportService {
     }
 
     /** @param requested nulo na primeira vez: usa o mapeamento guardado para a fonte ou, na falta dele, sugestões */
-    public Preview preview(UUID id, Options requested, Plan.Outcome only, int page) {
+    public Preview preview(UUID id, Options requested, Plan.Outcome only, int page, YearMonth reference) {
         var draft = draft(id);
         byte[] file = file(id);
         var layout = layout(file, requested == null ? null : requested.sheet(), requested != null ? requested.headerLine() : draft.origin().equals("API") ? Integer.valueOf(1) : null);
@@ -123,14 +124,15 @@ public class ImportService {
         var columns = columns(layout, options);
         String problem = problem(layout, options);
         if (problem != null) return new Preview(id, draft.fileName(), draft.sourceId(), draft.sourceName(), sameFile, fromTemplate,
-                layout.table().sheets(), options, columns, problem, Map.of(), List.of(), Map.of(), Map.of(), List.of(), 0);
+                layout.table().sheets(), options, columns, problem, Map.of(), List.of(), Map.of(), Map.of(), List.of(), 0, null);
 
-        var plan = planner.plan(draft.sourceId(), layout.rows(), options);
+        var latest = latestMonth(draft.sourceId());
+        var plan = planner.plan(draft.sourceId(), layout.rows(), options, isPast(options, reference, latest));
         var names = referenceNames();
         var lines = plan.lines().stream().filter(l -> only == null || l.outcome == only).skip((long) Math.max(page, 0) * PAGE_SIZE).limit(PAGE_SIZE)
                 .map(l -> view(l, names)).toList();
         return new Preview(id, draft.fileName(), draft.sourceId(), draft.sourceName(), sameFile, fromTemplate, layout.table().sheets(), options,
-                columns, null, counts(plan), lines, plan.unknown(), plan.translated(), plan.absent(), plan.absentIds().size());
+                columns, null, counts(plan), lines, plan.unknown(), plan.translated(), plan.absent(), plan.absentIds().size(), latest);
     }
 
     /** Tudo ou nada: se algo inesperado acontecer, nenhuma linha fica gravada. Linhas recusadas pelo plano ficam no resultado. */
@@ -143,15 +145,22 @@ public class ImportService {
         var layout = layout(file(id), options.sheet(), options.headerLine());
         String problem = problem(layout, options);
         if (problem != null) throw ApiException.invalid(problem);
-        var plan = planner.plan(draft.sourceId(), layout.rows(), options);
+        boolean past = isPast(options, reference, latestMonth(draft.sourceId()));
+        var plan = planner.plan(draft.sourceId(), layout.rows(), options, past);
         var counts = counts(plan);
         if (counts.getOrDefault(Plan.Outcome.CREATE, 0L) + counts.getOrDefault(Plan.Outcome.UPDATE, 0L) + counts.getOrDefault(Plan.Outcome.UNCHANGED, 0L) == 0)
             throw ApiException.invalid("Nenhuma linha está pronta para importar. Resolva os erros e as pendências primeiro.");
 
         if (reference != null) db.sql("update import_run set reference_month = :month where id = :id").param("month", reference.atDay(1)).param("id", id).update();
-        apply(draft, plan);
-        saveAbsent(draft.sourceId(), plan);
-        hub.received(draft.sourceId());
+        if (past) {
+            var salaries = new LinkedHashMap<UUID, String>();
+            for (var line : plan.lines()) if (line.outcome == Plan.Outcome.UPDATE) salaries.put(line.employeeId, line.values.get(EmployeeField.SALARY));
+            hub.recordPastSalaries(draft.sourceId(), id, salaries);
+        } else {
+            apply(draft, plan);
+            saveAbsent(draft.sourceId(), plan);
+            hub.received(draft.sourceId());
+        }
         saveIssues(id, plan);
         if (saveTemplate) saveTemplate(draft.sourceId(), layout.names(), options);
         db.sql("""
@@ -165,6 +174,16 @@ public class ImportService {
         var detail = new LinkedHashMap<String, Object>(Map.of("file", draft.fileName(), "source", draft.sourceName()));
         counts.forEach((outcome, n) -> detail.put(outcome.name(), n));
         audit.record("IMPORT_DONE", "IMPORT", id, detail);
+    }
+
+    /** Uma folha mais antiga que a última desta fonte não pode trazer de volta salários, lotações e pessoas daquela época. */
+    private static boolean isPast(Options options, YearMonth reference, YearMonth latest) {
+        return reference != null && latest != null && reference.isBefore(latest) && options.columns().containsValue(EmployeeField.SALARY.name());
+    }
+
+    private YearMonth latestMonth(UUID source) {
+        return db.sql("select max(reference_month) from import_run where source_id = :source and status = 'DONE'").param("source", source)
+                .query((rs, i) -> java.util.Optional.ofNullable(rs.getObject(1, LocalDate.class)).map(YearMonth::from)).single().orElse(null);
     }
 
     public void discard(UUID id) {
@@ -184,7 +203,7 @@ public class ImportService {
         String problem = problem(layout, options);
         if (problem != null) throw ApiException.invalid(problem);
         var result = new TreeMap<Integer, Map<String, String>>();
-        for (var line : planner.plan(draft.sourceId(), layout.rows(), options).lines()) {
+        for (var line : planner.plan(draft.sourceId(), layout.rows(), options, false).lines()) {
             if (!numbers.contains(line.number)) continue;
             var values = new LinkedHashMap<String, String>();
             line.values.forEach((field, value) -> { if (field.sensitive && !value.isEmpty()) values.put(field.label, value); });

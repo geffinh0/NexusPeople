@@ -509,6 +509,19 @@ public class EmployeeHub {
                 .param("kinds", rows.texts(0)).param("values", rows.texts(1)).param("applied", rows.texts(2)).update();
     }
 
+    /** O salário que alguém tinha em um mês que já passou: entra no histórico daquela competência e não muda o cadastro. */
+    public void recordPastSalaries(UUID sourceId, UUID importId, Map<UUID, String> salaries) {
+        if (salaries.isEmpty()) return;
+        lock(new ArrayList<>(salaries.keySet()));
+        assertIdentified(new ArrayList<>(salaries.keySet()));
+        var rows = new Rows();
+        salaries.forEach((person, value) -> rows.add(person, EmployeeField.SALARY, seal(person, EmployeeField.SALARY, EmployeeField.SALARY.normalize(value))));
+        db.sql("""
+                insert into employee_change (tenant_id, employee_id, field, source_id, kind, value, applied, actor_id, import_id)
+                select ctx_tenant(), employee, field, :s, 'REPORTED', value, true, ctx_user(), :import from unnest(:employees, :fields, :values) as x (employee, field, value)""")
+                .param("s", sourceId).param("import", importId).param("employees", rows.employees()).param("fields", rows.fields()).param("values", rows.texts(0)).update();
+    }
+
     private static String text(UUID id) { return id == null ? null : id.toString(); }
 
     /** Linhas (pessoa, campo, textos...) enviadas ao banco como vetores paralelos em um único comando. */

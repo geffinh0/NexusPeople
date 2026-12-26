@@ -33,7 +33,9 @@ public class PeopleController {
     static final String MASK = "••••••";
 
     record Row(UUID id, String fullName, String status, LocalDate hiredOn, String department, String unit, String position,
-               int conflicts, int sources, OffsetDateTime updatedAt, String missing) {}
+               int conflicts, int sources, OffsetDateTime updatedAt, String missing, String differs) {}
+    /** @param away por que não vem nesse dia; nulo quando é esperada */
+    record Expected(UUID id, String fullName, String registration, String position, String department, String schedule, String away) {}
     record Page(List<Row> items, long total) {}
     /** @param sameName a pessoa confirmou que é alguém diferente de quem já tem este nome */
     public record NewPerson(@NotNull UUID sourceId, @Size(max = 100) String externalId, @NotNull Map<EmployeeField, String> values, boolean sameName) {}
@@ -89,7 +91,7 @@ public class PeopleController {
         long total = db.sql("select count(*) from employee e" + where).params(params).query(Long.class).single();
         var items = db.sql("""
                 select e.id, e.full_name, %s as status, e.hired_on, %s as missing, d.name as department, u.name as unit, p.name as position,
-                       cardinality(e.open_conflicts) as conflicts, e.updated_at,
+                       cardinality(e.open_conflicts) as conflicts, array_to_string(e.open_conflicts, ',') as differs, e.updated_at,
                        (select count(distinct c.source_id) from employee_claim c where c.employee_id = e.id) as sources
                 from employee e left join department d on d.id = e.department_id left join unit u on u.id = e.unit_id
                 left join job_position p on p.id = e.job_position_id""".formatted(PeopleFilter.SITUATION, PeopleFilter.missing()) + where
@@ -97,8 +99,36 @@ public class PeopleController {
                 case when search_key(e.full_name) = search_key(:exact)
                           or exists (select 1 from employee_external_id x where x.employee_id = e.id and lower(x.external_id) = :exact) then 0
                      when strpos(' ' || search_key(e.full_name) || ' ', ' ' || search_key(:exact) || ' ') > 0 then 1 else 2 end, """ : "") + "lower(e.full_name), e.id limit " + PAGE_SIZE + " offset :offset")
-                .params(params).param("offset", (long) Math.max(page, 0) * PAGE_SIZE).query(Row.class).list();
+                .params(params).param("offset", (long) Math.max(page, 0) * PAGE_SIZE).query(Row.class).list().stream()
+                .map(r -> r.conflicts() == 0 ? r : new Row(r.id(), r.fullName(), r.status(), r.hiredOn(), r.department(), r.unit(), r.position(), r.conflicts(), r.sources(), r.updatedAt(), r.missing(),
+                        String.join(", ", Arrays.stream(r.differs().split(",")).map(f -> EmployeeField.valueOf(f).label).toList()))).toList();
         return new Page(items, total);
+    }
+
+    /** As jornadas em uso, para filtrar por turno. */
+    @GetMapping("/schedules")
+    @PreAuthorize("hasAuthority('PEOPLE_VIEW')")
+    public List<String> schedules() {
+        return db.sql("select min(c.value) from employee_claim c join employee e on e.id = c.employee_id where c.field = 'WORK_SCHEDULE' and c.selected and " + PeopleFilter.PRESENT + PeopleFilter.scope()
+                + " group by lower(c.value) order by 1 limit 200").params(PeopleFilter.scopeParams()).query(String.class).list();
+    }
+
+    /** Quem é esperado em um dia, para a lista de presença. Férias e afastamentos aparecem sem o motivo. */
+    @GetMapping("/attendance")
+    @PreAuthorize("hasAuthority('PEOPLE_VIEW')")
+    public List<Expected> attendance(@RequestParam LocalDate day, @RequestParam(required = false) UUID department, @RequestParam(required = false) UUID unit, @RequestParam(required = false) String schedule) {
+        var filter = new PeopleFilter(null, null, department, unit, null, null, null, null, false, false, false, null, null, null, null, null, null, schedule);
+        return db.sql("""
+                select e.id, e.full_name, d.name as department, p.name as position,
+                       (select c.value from employee_claim c where c.employee_id = e.id and c.field = 'WORK_SCHEDULE' and c.selected) as schedule,
+                       (select x.external_id from employee_external_id x join data_source s on s.id = x.source_id where x.employee_id = e.id
+                        order by array_position(array['TIME', 'PAYROLL', 'HR'], s.category) nulls last, x.external_id limit 1) as registration,
+                       case when exists (select 1 from vacation v where v.employee_id = e.id and :day between v.starts_on and v.starts_on + v.days - 1) then 'Férias'
+                            when exists (select 1 from employee_leave l where l.employee_id = e.id and l.starts_on <= :day and coalesce(l.returned_on, 'infinity') > :day)
+                              or e.status = 'ON_LEAVE' and not exists (select 1 from employee_leave l where l.employee_id = e.id) then 'Afastamento' end as away
+                from employee e left join department d on d.id = e.department_id left join job_position p on p.id = e.job_position_id""" + filter.where()
+                + " and employee_situation(e.status, e.hired_on, e.terminated_on, :day) in ('ACTIVE', 'ON_LEAVE') order by lower(e.full_name) limit 2000")
+                .params(filter.params()).param("day", day).query(Expected.class).list();
     }
 
     @PostMapping
@@ -187,7 +217,8 @@ public class PeopleController {
         assertVisible(id);
         var names = references();
         return db.sql("""
-                select h.*, s.name as source_name, coalesce(m.display_name, u.email) as actor, i.file_name from employee_change h
+                select h.*, s.name as source_name, coalesce(m.display_name, u.email) as actor, i.file_name,
+                       coalesce(h.effective_on, case when h.field = 'SALARY' then i.reference_month end) as since from employee_change h
                 left join import_run i on i.id = h.import_id
                 join data_source s on s.id = h.source_id left join app_user u on u.id = h.actor_id
                 left join membership m on m.user_id = h.actor_id and m.tenant_id = h.tenant_id
@@ -198,7 +229,7 @@ public class PeopleController {
                     String value = rs.getString("value");
                     return new Change(rs.getLong("id"), rs.getObject("at", OffsetDateTime.class), field.label, rs.getString("source_name"),
                             rs.getString("kind"), value == null ? null : field.sensitive ? MASK : display(field, value, names),
-                            rs.getBoolean("applied"), rs.getString("actor"), rs.getString("file_name"), rs.getObject("effective_on", LocalDate.class), rs.getString("reason"));
+                            rs.getBoolean("applied"), rs.getString("actor"), rs.getString("file_name"), rs.getObject("since", LocalDate.class), rs.getString("reason"));
                 }).list();
     }
 

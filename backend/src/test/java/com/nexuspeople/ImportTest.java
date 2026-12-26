@@ -83,6 +83,27 @@ class ImportTest extends IntegrationTest {
     }
 
     @Test
+    void arquivoAntigoNaoReativaQuemSaiuSemPerguntar() {
+        var c = newCompany();
+        var folha = c.newSource("Folha");
+        String head = "Matrícula;Nome;Admissão;Situação;Demissão";
+        csv(c, folha, head, "1;Ana Reis;01/02/2020;Desligado;10/03/2024", "2;Beto Luz;01/02/2020;Desligado;10/03/2024", "3;Caio Sá;01/02/2020;Ativo;").run();
+        var draft = csv(c, folha, head, "1;Ana Reis;01/02/2020;Ativo;", "2;Beto Luz;01/06/2025;Ativo;", "3;Caio Sá;01/02/2020;Ativo;");
+        assertThat(draft.line(2).get("outcome").asString()).isEqualTo("PENDING");
+        assertThat(draft.line(2).get("messages").toString()).contains("desligamento em 10/03/2024", "arquivo antigo");
+        assertThat(draft.line(3).get("outcome").asString()).as("readmissão tem admissão nova").isEqualTo("UPDATE");
+        draft.run();
+        var ana = only(c, "Ana");
+        assertThat(c.get("/api/people/" + ana).get("status").asString()).isEqualTo("TERMINATED");
+        assertThat(c.get("/api/people/" + only(c, "Beto")).get("status").asString()).isEqualTo("ACTIVE");
+
+        draft = csv(c, folha, head, "1;Ana Reis;01/02/2020;Ativo;");
+        draft.decide(2, "LINK", ana);
+        draft.refresh();
+        assertThat(draft.line(2).get("outcome").asString()).isEqualTo("UPDATE");
+    }
+
+    @Test
     void nomeQueNaoBateComAIdentificacaoPedeConferencia() {
         var c = newCompany();
         var folha = c.newSource("Folha");

@@ -167,6 +167,17 @@ public class ConnectorService {
         }
     }
 
+    /** Uma fonte passou do prazo combinado sem trazer nada: quem cuida das integrações fica sabendo uma vez por atraso. */
+    @Scheduled(fixedDelayString = "PT1H", initialDelayString = "PT2M")
+    public void warnStale() {
+        record Late(UUID tenantId, UUID sourceId) {}
+        for (var late : db.sql("select tenant_id, source_id from sources_gone_stale()").query(Late.class).list()) tx.executeWithoutResult(t -> {
+            scope.enter(null, late.tenantId(), false);
+            db.sql("update data_source set stale_told_for = last_received_at where id = :id and stale_told_for is distinct from last_received_at returning name").param("id", late.sourceId()).query(String.class).optional()
+                    .ifPresent(name -> notifications.send(managers(), true, "A fonte " + name + " passou do prazo sem receber dados.", "/integracoes/saude"));
+        });
+    }
+
     /** Quem configurou saiu da empresa: a busca para até alguém com acesso salvar a conexão de novo. */
     private void suspend(Due due, String message) {
         tx.executeWithoutResult(t -> {
@@ -231,9 +242,11 @@ public class ConnectorService {
     }
 
     private void tell(Connector c, String text) {
-        var people = db.sql("select m.user_id from membership m join role r on r.id = m.role_id where m.status = 'ACTIVE' and 'SOURCES_MANAGE' = any(r.permissions)")
-                .query(UUID.class).list();
-        notifications.send(people, true, text, "/integracoes/conexao/" + c.sourceId());
+        notifications.send(managers(), true, text, "/integracoes/conexao/" + c.sourceId());
+    }
+
+    private List<UUID> managers() {
+        return db.sql("select m.user_id from membership m join role r on r.id = m.role_id where m.status = 'ACTIVE' and 'SOURCES_MANAGE' = any(r.permissions)").query(UUID.class).list();
     }
 
     private void reschedule(Connector c, int failures) {
