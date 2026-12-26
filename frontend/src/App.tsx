@@ -7,14 +7,15 @@ import { AuditLog, Company, Roles, Structure, Users } from './pages/Admin'
 import { Assistant, useAssistant } from './pages/Assistant'
 import { AutomationPage, Automations } from './pages/Automations'
 import { ConnectorPage } from './pages/Connector'
+import { Months } from './pages/Months'
 import { ImportPage, Imports } from './pages/Imports'
 import { Overview } from './pages/Overview'
-import { NewPerson, People } from './pages/People'
+import { Deadlines, NewPerson, People } from './pages/People'
 import { PersonPage } from './pages/Person'
 import { Platform } from './pages/Platform'
 import { Reports } from './pages/Reports'
-import { Authorities, Sources } from './pages/Sources'
-import { Calendar, NotificationsPage, Processes, ProcessPage, TaskPage, Tasks, Templates, useInbox } from './pages/Tasks'
+import { Authorities, Compare, Sources } from './pages/Sources'
+import { Calendar, NotificationsPage, Processes, ProcessPage, Requests, TaskPage, Tasks, Templates, useInbox, Workload } from './pages/Tasks'
 import { Empty, Loaded, Logo } from './ui'
 
 const ADMIN: [string, string, Permission | null][] = [
@@ -32,13 +33,18 @@ export function App() {
         <Routes>
           <Route element={<Shell session={s} />}>
             <Route index element={<Home session={s} />} />
-            <Route path="pessoas" element={<Need permission="PEOPLE_VIEW"><People /></Need>} />
+            <Route path="pessoas" element={<Need permission="PEOPLE_VIEW"><Tabs base="/pessoas" items={[['', 'Colaboradores'], ['vencimentos', 'Vencimentos']]} /></Need>}>
+              <Route index element={<People />} />
+              <Route path="vencimentos" element={<Deadlines />} />
+            </Route>
             <Route path="pessoas/nova" element={<Need permission="PEOPLE_EDIT"><NewPerson /></Need>} />
             <Route path="pessoas/:id" element={<Need permission="PEOPLE_VIEW"><PersonPage /></Need>} />
             <Route element={<Need permission="TASKS_USE"><WorkTabs /></Need>}>
               <Route path="tarefas" element={<Tasks />} />
               <Route path="processos" element={<Processes />} />
               <Route path="calendario" element={<Calendar />} />
+              <Route path="pedidos" element={<Requests />} />
+              <Route path="equipe" element={<Need permission="TASKS_MANAGE"><Workload /></Need>} />
               <Route path="automacoes" element={<Need permission="AUTOMATIONS_MANAGE"><Automations /></Need>} />
               <Route path="modelos" element={<Need permission="TASKS_MANAGE"><Templates /></Need>} />
             </Route>
@@ -47,13 +53,17 @@ export function App() {
             <Route path="automacoes/:id" element={<Need permission="AUTOMATIONS_MANAGE"><AutomationPage /></Need>} />
             <Route path="assistente" element={<Need permission="ASSISTANT_USE"><Assistant /></Need>} />
             <Route path="avisos" element={<NotificationsPage />} />
-            <Route path="relatorios" element={<Need permission="PEOPLE_VIEW"><Reports /></Need>} />
-            <Route path="integracoes" element={<Need permission="SOURCES_VIEW"><Tabs base="/integracoes" items={[['', 'Fontes de dados'], ['importacoes', 'Importações'], ['oficiais', 'Fonte oficial por campo']]} /></Need>}>
+            <Route path="relatorios" element={<Need permission="PEOPLE_VIEW"><Tabs base="/relatorios" items={[['', 'Relatórios'], ...(s.scoped ? [] : [['fechamento', 'Fechamento do mês'] as [string, string]])]} /></Need>}>
+              <Route index element={<Reports />} />
+              <Route path="fechamento" element={<Months />} />
+            </Route>
+            <Route path="integracoes" element={<Need permission="SOURCES_VIEW"><Tabs base="/integracoes" items={[['', 'Fontes de dados'], ['importacoes', 'Importações'], ['oficiais', 'Fonte oficial por campo'], ...(s.permissions.includes('PEOPLE_VIEW') ? [['comparar', 'Comparar fontes'] as [string, string]] : [])]} /></Need>}>
               <Route index element={<Sources />} />
               <Route path="importacoes" element={<Imports />} />
               <Route path="importacoes/:id" element={<ImportPage />} />
               <Route path="conexao/:source" element={<Need permission="SOURCES_MANAGE"><ConnectorPage /></Need>} />
               <Route path="oficiais" element={<Authorities />} />
+              <Route path="comparar" element={<Need permission="PEOPLE_VIEW"><Compare /></Need>} />
             </Route>
             <Route path="administracao" element={<AdminTabs />}>
               <Route path="usuarios" element={<Need permission="USERS_VIEW"><Users /></Need>} />
@@ -98,7 +108,7 @@ function AdminTabs() {
 
 function WorkTabs() {
   const can = useCan()
-  return <Tabs base="" items={[['tarefas', 'Tarefas'], ['processos', 'Processos'], ['calendario', 'Calendário'], ...(can('TASKS_MANAGE') ? [['modelos', 'Modelos de processo'] as [string, string]] : []), ...(can('AUTOMATIONS_MANAGE') ? [['automacoes', 'Automações'] as [string, string]] : [])]} />
+  return <Tabs base="" items={[['tarefas', 'Tarefas'], ['processos', 'Processos'], ['calendario', 'Calendário'], ['pedidos', 'Pedidos ao RH'], ...(can('TASKS_MANAGE') ? [['equipe', 'Carga da equipe'], ['modelos', 'Modelos de processo']] as [string, string][] : []), ...(can('AUTOMATIONS_MANAGE') ? [['automacoes', 'Automações'] as [string, string]] : [])]} />
 }
 
 function Tabs({ base, items }: { base: string; items: [string, string][] }) {
@@ -142,7 +152,7 @@ function Shell({ session }: { session: Session }) {
       <aside className={open ? 'rail open' : 'rail'}>
         <div className="rail-top">
           <Link to="/" aria-label="Início"><Logo /></Link>
-          <button type="button" className="menu" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Fechar' : 'Menu'}</button>
+          <button type="button" className="menu" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Fechar' : 'Menu'}{!open && unread > 0 && <span className="badge" aria-label={`${unread} avisos não lidos`}>{unread}</span>}</button>
         </div>
         <div className="rail-body">
           {session.companies.length > 0 && (
@@ -159,7 +169,7 @@ function Shell({ session }: { session: Session }) {
           <nav aria-label="Principal">
             {links.map(([to, text]) => {
               const root = '/' + to.split('/')[1]
-              const active = root === '/' ? location.pathname === '/' : location.pathname.startsWith(root) || (root === '/tarefas' && /^\/(processos|calendario|modelos|automacoes)/.test(location.pathname))
+              const active = root === '/' ? location.pathname === '/' : location.pathname.startsWith(root) || (root === '/tarefas' && /^\/(processos|calendario|pedidos|equipe|modelos|automacoes)/.test(location.pathname))
               return <Link key={to} to={to} className={active ? 'active' : ''} aria-current={active ? 'page' : undefined}>{text}{to === '/avisos' && unread > 0 && <span className="badge" aria-label={`${unread} não lidos`}>{unread}</span>}</Link>
             })}
           </nav>

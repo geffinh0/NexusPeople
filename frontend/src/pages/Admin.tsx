@@ -1,8 +1,8 @@
 import { useAssistant } from './Assistant'
 import { useState } from 'react'
 import { useForm } from 'react-hook-form'
-import { api, useApi, useCan, useSave, useStructure, type Permission, type StructureItem, type StructureKind } from '../api'
-import { Link } from 'react-router'
+import { api, download, useApi, useCan, useSave, useStructure, type Permission, type StructureItem, type StructureKind } from '../api'
+import { Link, useSearchParams } from 'react-router'
 import { formatDateTime, formatTaxId, METHOD, plural, STRUCTURE } from '../format'
 import { Button, CheckList, CopyLink, Dialog, Empty, ErrorNote, Input, Loaded, PageHead, Select, Status } from '../ui'
 import { FIELDS } from './People'
@@ -216,7 +216,7 @@ function CompanyForm({ company }: { company: { name: string; taxId: string | nul
 }
 
 const ACTIONS: Record<string, string> = {
-  LOGIN: 'Entrou', LOGIN_FAILED: 'Errou a senha', LOGOUT: 'Saiu', COMPANY_ENTERED: 'Entrou nesta empresa', PASSWORD_CHANGED: 'Alterou a própria senha',
+  LOGIN: 'Entrou', LOGIN_FAILED: 'Errou a senha', LOGOUT: 'Saiu', COMPANY_ENTERED: 'Entrou nesta empresa', PASSWORD_CHANGED: 'Alterou a própria senha', PASSWORD_CHANGE_FAILED: 'Errou a senha ao tentar alterá-la', AUDIT_EXPORTED: 'Exportou a auditoria',
   USER_INVITED: 'Convidou usuário', INVITATION_RENEWED: 'Gerou novo link de convite', INVITATION_ACCEPTED: 'Aceitou o convite', USER_ACCESS_CHANGED: 'Alterou acesso de usuário',
   ROLE_CREATED: 'Criou perfil', ROLE_CHANGED: 'Alterou perfil', ROLE_DELETED: 'Excluiu perfil',
   COMPANY_CREATED: 'Criou a empresa', COMPANY_CHANGED: 'Alterou dados da empresa', COMPANY_ACTIVATED: 'Reativou empresa', COMPANY_SUSPENDED: 'Suspendeu empresa',
@@ -226,33 +226,48 @@ const ACTIONS: Record<string, string> = {
   AUTOMATION_SAVED: 'Salvou automação', AUTOMATION_DELETED: 'Excluiu automação',
   CONNECTOR_SAVED: 'Salvou conexão por API', CONNECTOR_REMOVED: 'Removeu conexão por API',
   TASK_CREATED: 'Criou tarefa', TASK_UPDATED: 'Alterou tarefa', TASK_STATUS: 'Mudou situação de tarefa', APPROVAL_GRANTED: 'Aprovou', APPROVAL_REJECTED: 'Recusou',
-  PROCESS_STARTED: 'Iniciou processo', PROCESS_DONE: 'Processo concluído', PROCESS_CANCELLED: 'Cancelou processo', PROCESS_TEMPLATE_SAVED: 'Salvou modelo de processo',
-  VIEW_SAVED: 'Salvou painel ou relatório', VIEW_DELETED: 'Excluiu painel ou relatório', REPORT_EXPORTED: 'Exportou relatório',
+  PROCESS_STARTED: 'Iniciou processo', PROCESS_DONE: 'Processo concluído', PROCESS_CANCELLED: 'Cancelou processo', PROCESS_LINKED: 'Ligou processo a colaborador', PROCESS_TEMPLATE_SAVED: 'Salvou modelo de processo',
+  VIEW_SAVED: 'Salvou painel ou relatório', VIEW_DELETED: 'Excluiu painel ou relatório', REPORT_EXPORTED: 'Exportou relatório', REPORT_PRINTED: 'Imprimiu relatório', MONTH_CLOSED: 'Fechou o mês',
   IMPORT_DONE: 'Importou planilha', IMPORT_DISCARDED: 'Descartou importação',
-  PERSON_CREATED: 'Cadastrou colaborador', PERSON_CHANGED: 'Atualizou colaborador', SENSITIVE_VIEWED: 'Consultou dados sensíveis', CONFLICT_RESOLVED: 'Resolveu divergência',
+  PERSON_CREATED: 'Cadastrou colaborador', PERSON_CHANGED: 'Atualizou colaborador', PERSON_MERGED: 'Juntou cadastros repetidos', SENSITIVE_VIEWED: 'Consultou dados sensíveis', CONFLICT_RESOLVED: 'Resolveu divergência',
   EXTERNAL_ID_LINKED: 'Vinculou matrícula', EXTERNAL_ID_UNLINKED: 'Desvinculou matrícula',
 }
 const MEMBER_STATUS = { ACTIVE: 'Ativo', INVITED: 'Convite enviado', DISABLED: 'Desativado' }
 const CODES: Record<string, string> = { ...METHOD, ...MEMBER_STATUS, ...Object.fromEntries(FIELDS.map((f) => [f.field, f.label])) }
 const DETAILS: Record<string, string> = {
   name: 'nome', email: 'e-mail', role: 'perfil', status: 'situação', previousStatus: 'situação anterior', departments: 'departamentos', units: 'unidades', permissions: 'permissões',
+  user: 'usuário', previousRole: 'perfil anterior', reach: 'acesso a', previousReach: 'acesso anterior a', filters: 'filtros', merged: 'cadastro reunido', month: 'mês',
   before: 'antes', after: 'depois', active: 'em uso', method: 'forma', field: 'campo', fields: 'campos', source: 'fonte', externalId: 'matrícula', shared: 'compartilhado', title: 'título', host: 'servidor', schedule: 'agendamento', columns: 'colunas', consulted: 'consultou', rows: 'linhas', format: 'formato', file: 'arquivo', CREATE: 'novos', UPDATE: 'atualizados', UNCHANGED: 'sem mudança', PENDING: 'pendentes', SKIPPED: 'ignorados', FAILED: 'com erro',
 }
 interface Entry { id: number; at: string; actorName: string | null; action: string; entityType: string | null; entityId: string | null; detail: Record<string, unknown>; ip: string | null }
 
 export function AuditLog({ path }: { path: string }) {
-  const [action, setAction] = useState('')
+  const [params, setParams] = useSearchParams()
+  const [f, setF] = useState({ action: '', from: '', to: '', actor: '' })
+  const entity = params.get('entity')
+  const change = (part: Partial<typeof f>) => { setF({ ...f, ...part }); setStack([]) }
+  const search = new URLSearchParams(Object.entries({ ...f, entity: entity ?? '' }).filter(([, v]) => v)).toString()
+  const file = useSave(() => download(`/audit/export?${search}`))
   const [stack, setStack] = useState<number[]>([])
   const before = stack.at(-1)
-  const query = useApi<Entry[]>(`${path}?action=${action}${before ? '&before=' + before : ''}`)
+  const query = useApi<Entry[]>(`${path}?${search}${before ? '&before=' + before : ''}`)
   const can = useCan()
   const permissions = useApi<{ code: string; label: string }[]>('/permissions', can('USERS_VIEW'))
   const text = (v: unknown): string => (Array.isArray(v) ? v.map(text).join(', ') : v === true ? 'sim' : v === false ? 'não'
     : CODES[String(v)] ?? permissions.data?.find((p) => p.code === v)?.label ?? String(v))
   return (
     <>
-      <PageHead title="Auditoria" lead="Registro permanente: ninguém pode alterar ou apagar estas linhas pelo sistema." />
-      <div className="filters"><Select label="Evento" empty="Todos" options={Object.entries(ACTIONS)} value={action} onChange={(e) => { setAction(e.target.value); setStack([]) }} /></div>
+      <PageHead title="Auditoria" lead="Registro permanente: ninguém pode alterar ou apagar estas linhas pelo sistema.">
+        {path === '/audit' && <Button busy={file.isPending} onClick={() => file.mutate(undefined)}>Baixar CSV</Button>}
+      </PageHead>
+      <div className="filters">
+        <Input label="Quem fez" type="search" placeholder="Parte do nome" value={f.actor} onChange={(e) => change({ actor: e.target.value })} />
+        <Select label="Evento" empty="Todos" options={Object.entries(ACTIONS).sort((a, b) => a[1].localeCompare(b[1]))} value={f.action} onChange={(e) => change({ action: e.target.value })} />
+        <Input label="De" type="date" value={f.from} max={f.to || undefined} onChange={(e) => change({ from: e.target.value })} />
+        <Input label="Até" type="date" value={f.to} min={f.from || undefined} onChange={(e) => change({ to: e.target.value })} />
+        {entity && <Button onClick={() => { setParams({}); setStack([]) }}>Só deste registro ×</Button>}
+      </div>
+      <ErrorNote error={file.error} />
       <Loaded query={query}>
         {(list) => list.length === 0 ? <Empty title="Nenhum registro" /> : (
           <div className="table-wrap">

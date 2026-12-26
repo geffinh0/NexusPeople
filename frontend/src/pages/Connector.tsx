@@ -78,7 +78,7 @@ function ConnectorForm({ base, c }: { base: string; c: Connector | null }) {
       </div>
       <h2>Páginas</h2>
       <div className="grid">
-        <Select label="Como a API divide os registros" options={PAGING} {...form.register('paging')} />
+        <Select label="Como a API divide os registros" options={PAGING} hint={paging === 'NONE' ? 'Se a API entrega por páginas, só a primeira virá.' : undefined} {...form.register('paging')} />
         {paging === 'PAGE' && <><Input label="Parâmetro da página" required placeholder="page" {...form.register('pageParam')} /><Input label="Primeira página" type="number" min={0} required {...form.register('firstPage')} /></>}
         {paging === 'NEXT' && <><Input label="Onde está a próxima página" required placeholder="paging.next" {...form.register('nextPath')} /><Input label="Parâmetro do cursor" hint="Vazio se a API devolve o endereço inteiro." {...form.register('pageParam')} /></>}
       </div>

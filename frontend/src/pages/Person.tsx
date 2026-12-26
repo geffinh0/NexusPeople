@@ -2,10 +2,10 @@ import { useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { Link, useParams } from 'react-router'
 import { api, useApi, useCan, useSave, type Person, type PersonField, type Source } from '../api'
-import { ago, formatDateTime, formatValue, METHOD, STATUS } from '../format'
-import { Button, Dialog, ErrorNote, Input, Loaded, PageHead, Select, SourceTag, Status } from '../ui'
+import { ago, formatDate, formatDateTime, formatValue, METHOD, STATUS, statusTone, today } from '../format'
+import { Button, Dialog, ErrorNote, Input, Loaded, PageHead, Select, SourceTag, Status, toast } from '../ui'
 import { PersonWork } from './Tasks'
-import { SourceSelect, toApi, ValueInput } from './People'
+import { FIELDS, PersonPicker, PLACEMENT, SourceSelect, toApi, ValueInput } from './People'
 
 type Revealed = Record<string, Record<string, string>>
 
@@ -16,6 +16,8 @@ export function PersonPage() {
 
 function Detail({ person }: { person: Person }) {
   const can = useCan()
+  const [merging, setMerging] = useState(false)
+  const [all, setAll] = useState(false)
   const [editing, setEditing] = useState<PersonField>()
   const [linking, setLinking] = useState(false)
   const [revealed, setRevealed] = useState<Revealed>()
@@ -25,21 +27,24 @@ function Detail({ person }: { person: Person }) {
   const sources = useApi<Source[]>('/sources', can('PEOPLE_EDIT'))
   const hasSensitive = person.fields.some((f) => f.sensitive && f.claims.length > 0)
   const conflicts = person.fields.filter((f) => f.conflict).length
+  const optional = (f: PersonField) => f.claims.length === 0 && !!FIELDS.find((x) => x.field === f.field)?.group
+  const hiddenFields = person.fields.filter(optional).length
   const show = (f: PersonField, c: PersonField['claims'][number]) => formatValue(f.type, revealed?.[f.field]?.[c.sourceId] ?? c.display)
 
   return (
     <>
       <Link className="back" to="/pessoas">← Pessoas</Link>
-      <PageHead title={person.fullName} lead={<><Status tone={person.status === 'ACTIVE' ? 'ok' : person.status === 'ON_LEAVE' ? 'warn' : 'off'}>{STATUS[person.status]}</Status> Atualizado {ago(person.updatedAt)}</>}>
+      <PageHead title={person.fullName} lead={<><Status tone={statusTone(person.status)}>{STATUS[person.status]}</Status> Atualizado {ago(person.updatedAt)}</>}>
         {can('PEOPLE_SENSITIVE') && hasSensitive && (revealed
           ? <Button onClick={() => setRevealed(undefined)}>Ocultar dados sensíveis</Button>
           : <Button busy={reveal.isPending} onClick={() => reveal.mutate(undefined)} title="A consulta fica registrada na auditoria">Mostrar dados sensíveis</Button>)}
       </PageHead>
+      {person.absentFrom.length > 0 && <p className="note note-warn">Não veio no último arquivo de {person.absentFrom.join(' e de ')}. Se saiu da empresa, registre o desligamento.</p>}
       <ErrorNote error={reveal.error ?? resolve.error ?? unlink.error} />
       {conflicts > 0 && <p className="note note-warn">{conflicts === 1 ? 'Há um campo em que as fontes discordam.' : `Há ${conflicts} campos em que as fontes discordam.`} {can('PEOPLE_RESOLVE') ? 'Escolha abaixo o valor que vale.' : ''}</p>}
       <div className="split">
         <section aria-label="Dados" className="panel facts">
-          {person.fields.map((f) => {
+          {person.fields.filter((f) => all || !optional(f)).map((f) => {
             const current = f.claims.find((c) => c.selected)
             const others = f.claims.filter((c) => !c.selected)
             return (
@@ -65,6 +70,7 @@ function Detail({ person }: { person: Person }) {
               </div>
             )
           })}
+          {hiddenFields > 0 && <p className="fact-more"><Button kind="quiet" aria-expanded={all} onClick={() => setAll(!all)}>{all ? 'Ocultar campos não informados' : `Mostrar mais ${hiddenFields} campos não informados`}</Button></p>}
         </section>
         <div>
           {can('TASKS_USE') && <PersonWork person={{ id: person.id, name: person.fullName }} />}
@@ -78,11 +84,22 @@ function Detail({ person }: { person: Person }) {
               ))}
             </ul>
             {can('PEOPLE_EDIT') && <Button onClick={() => setLinking(true)}>Vincular matrícula</Button>}
+            {can('PEOPLE_EDIT') && can('PEOPLE_RESOLVE') && <> <Button onClick={() => setMerging(true)}>Juntar cadastro repetido</Button></>}
           </section>
+          {(person.periods.length > 1 || person.placements.length > 1) && (
+            <section className="panel">
+              <h2>Trajetória</h2>
+              <ul className="history">
+                {person.placements.map((p) => <li key={'l' + p.startsOn}><p>{[p.position, p.department, p.unit, p.costCenter].filter(Boolean).join(', ') || 'Sem lotação informada'}</p><small>{p.startsOn ? `Desde ${formatDate(p.startsOn)}` : 'Desde o início'}</small></li>)}
+                {person.periods.length > 1 && person.periods.map((p) => <li key={'v' + p.hiredOn}><p>Vínculo {p.hiredOn ? `de ${formatDate(p.hiredOn)}` : 'sem data de admissão'} {p.terminatedOn ? `até ${formatDate(p.terminatedOn)}` : 'até hoje'}</p></li>)}
+              </ul>
+            </section>
+          )}
           <History id={person.id} />
         </div>
       </div>
       {editing && sources.data && <EditField person={person} field={editing} sources={sources.data} revealed={revealed} onClose={() => setEditing(undefined)} onSaved={() => setRevealed(undefined)} />}
+      {merging && <MergeDialog person={person} onClose={() => setMerging(false)} />}
       {linking && sources.data && <LinkDialog person={person} sources={sources.data} onClose={() => setLinking(false)} />}
     </>
   )
@@ -108,16 +125,22 @@ function EditField({ person, field, sources, revealed, onClose, onSaved }: { per
     return field.type === 'MONEY' ? raw.replace('.', ',') : raw
   }
   const initial = (field.claims.find((c) => c.selected && sources.some((s) => s.id === c.sourceId && s.active))?.sourceId) ?? manual
-  const form = useForm({ defaultValues: { sourceId: initial, value: valueOf(initial) } })
+  const form = useForm({ defaultValues: { sourceId: initial, value: valueOf(initial), effectiveOn: today() } })
+  const placed = PLACEMENT.includes(field.field)
   const source = form.watch('sourceId')
   const hidden = field.sensitive && !revealed && field.claims.some((c) => c.sourceId === source)
-  const save = useSave((v: { sourceId: string; value: string }) => api('PUT', `/people/${person.id}/values`, { sourceId: v.sourceId, values: { [field.field]: toApi(field.field, v.value) } }), 'Informação registrada.', () => { onSaved(); onClose() })
+  const save = useSave((v: { sourceId: string; value: string; effectiveOn: string }) => api<{ kept: string[] }>('PUT', `/people/${person.id}/values`, { sourceId: v.sourceId, values: { [field.field]: toApi(field.field, v.value) }, effectiveOn: placed && v.effectiveOn !== today() ? v.effectiveOn : null }), undefined, ({ kept }) => {
+    toast(kept.length > 0 ? 'Registrado, mas continua valendo o valor de outra fonte.' : 'Informação registrada.')
+    onSaved()
+    onClose()
+  })
   const official = field.officialSourceId && field.officialSourceId !== source && sources.find((s) => s.id === field.officialSourceId)
   return (
     <Dialog title={field.label} onClose={onClose}>
       <form onSubmit={form.handleSubmit((v) => save.mutate(v))}>
         <SourceSelect sources={sources} {...form.register('sourceId', { onChange: (e) => form.setValue('value', valueOf(e.target.value)) })} />
         <ValueInput field={field.field} value={form.watch('value')} {...form.register('value')} required={hidden} />
+        {placed && <Input label="Vale desde" type="date" required max={today()} hint="O dia em que a mudança passou a valer. Os números por departamento seguem esta data." {...form.register('effectiveOn')} />}
         {hidden ? <p className="field-hint">O valor atual está oculto. O que você digitar vai substituí-lo nesta fonte.</p> : <p className="field-hint">Deixe em branco para retirar o que esta fonte informou.</p>}
         {official && <p className="note">A fonte oficial deste campo é {official.name}. Se ela já informou um valor, ele continua valendo.</p>}
         <ErrorNote error={save.error} />
@@ -142,15 +165,32 @@ function LinkDialog({ person, sources, onClose }: { person: Person; sources: Sou
   )
 }
 
+function MergeDialog({ person, onClose }: { person: Person; onClose: () => void }) {
+  const [other, setOther] = useState<{ id: string; name: string }>()
+  const save = useSave(() => api('POST', `/people/${person.id}/merge`, { otherId: other!.id }), 'Cadastros reunidos.', onClose)
+  return (
+    <Dialog title="Juntar cadastro repetido" onClose={onClose}>
+      <form onSubmit={(e) => { e.preventDefault(); save.mutate(undefined) }}>
+        <PersonPicker label="Cadastro repetido" value={other} onChange={setOther} />
+        {other && other.id !== person.id && <p className="note note-warn">O que se sabe de {other.name}, com matrículas, tarefas e histórico, passa para o cadastro de {person.fullName} aberto agora, e o outro deixa de existir. Não dá para desfazer.</p>}
+        <ErrorNote error={save.error} />
+        <div className="form-actions"><Button type="submit" kind="primary" disabled={!other || other.id === person.id} busy={save.isPending}>Juntar</Button><Button kind="quiet" onClick={onClose}>Cancelar</Button></div>
+      </form>
+    </Dialog>
+  )
+}
+
 interface Change { id: number; at: string; label: string; source: string; kind: string; display: string | null; applied: boolean; actor: string | null; file: string | null }
 
 function History({ id }: { id: string }) {
+  const can = useCan()
   const [pages, setPages] = useState<Change[]>([])
   const query = useApi<Change[]>(`/people/${id}/history`)
   const older = useSave(async (before: number) => setPages([...pages, ...(await api<Change[]>('GET', `/people/${id}/history?before=${before}`))]))
   return (
     <section className="panel">
       <h2>Histórico</h2>
+      {can('AUDIT_VIEW') && <p className="section-link"><Link to={'/administracao/auditoria?entity=' + id}>Ver quem consultou ou alterou, na auditoria</Link></p>}
       <Loaded query={query}>
         {(first) => {
           const all = [...first, ...pages.filter((p) => p.id < (first.at(-1)?.id ?? 0))]

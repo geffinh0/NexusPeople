@@ -2,7 +2,7 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useSearchParams } from 'react-router'
 import { api, download, useApi, useCan, useSave, useStructure, type Source, type StructureKind } from '../api'
-import { formatDate, plural, STATUS } from '../format'
+import { formatDate, plural, STATUS_FILTER } from '../format'
 import { Button, CheckList, Empty, ErrorNote, Input, Loaded, PageHead, Select } from '../ui'
 import { SaveView, type View } from './Overview'
 
@@ -35,6 +35,7 @@ export function Reports() {
   const grouped = d.groupBy.length > 0
   const result = useQuery({ queryKey: ['report', d], queryFn: () => api<Result>('POST', '/reports/run', d), placeholderData: keepPreviousData, enabled: grouped || d.columns.length > 0 })
   const file = useSave((format: string) => download('/reports/export?format=' + format, d))
+  const printed = useSave(() => api('POST', '/reports/printed', { title: current?.name ?? 'Relatório avulso' }), undefined, () => print())
   const remove = useSave(() => api('DELETE', '/views/' + current!.id), 'Relatório excluído.', () => { setParams({}); setDraft(null) })
   const filter = (name: string, value: string) => { const { [name]: _, ...rest } = d.filter; setDraft({ ...d, filter: value ? { ...rest, [name]: value } : rest }) }
   const list = (label: string, name: string, kind: StructureKind, empty: string) => <Select label={label} empty={empty} options={structure.data?.[kind].map((i) => [i.id, i.name]) ?? []} value={d.filter[name] ?? ''} onChange={(e) => filter(name, e.target.value)} />
@@ -55,7 +56,7 @@ export function Reports() {
         {(options) => (
           <div className="report-builder no-print">
             <div className="filters">
-              <Select label="Situação" empty="Todas" options={Object.entries(STATUS)} value={d.filter.status ?? ''} onChange={(e) => filter('status', e.target.value)} />
+              <Select label="Situação" empty="Todas" options={Object.entries(STATUS_FILTER)} value={d.filter.status ?? ''} onChange={(e) => filter('status', e.target.value)} />
               {list('Departamento', 'department', 'DEPARTMENTS', 'Todos')}{list('Unidade', 'unit', 'UNITS', 'Todas')}{list('Cargo', 'position', 'POSITIONS', 'Todos')}{list('Centro de custo', 'costCenter', 'COST_CENTERS', 'Todos')}
               {sources.data && <Select label="Fonte" empty="Todas" options={sources.data.map((s) => [s.id, s.name])} value={d.filter.source ?? ''} onChange={(e) => filter('source', e.target.value)} />}
               {date('Admissão desde', 'hiredFrom')}{date('Admissão até', 'hiredTo')}{date('Desligamento desde', 'terminatedFrom')}{date('Desligamento até', 'terminatedTo')}
@@ -76,9 +77,9 @@ export function Reports() {
               <div className="page-head"><p className="count">{grouped ? plural(r.total, 'grupo', 'grupos') : plural(r.total, 'colaborador', 'colaboradores')}{r.total > r.rows.length && `. Mostrando os primeiros ${r.rows.length}; a exportação traz todos.`}</p>
                 <div className="actions no-print">
                   {can('REPORTS_EXPORT') && <><Button busy={file.isPending} onClick={() => file.mutate('XLSX')}>Baixar XLSX</Button><Button busy={file.isPending} onClick={() => file.mutate('CSV')}>Baixar CSV</Button></>}
-                  {can('REPORTS_EXPORT') && r.total <= r.rows.length && <Button onClick={() => print()}>Imprimir ou PDF</Button>}
+                  {can('REPORTS_EXPORT') && r.total <= r.rows.length && <Button busy={printed.isPending} onClick={() => printed.mutate(undefined)}>Imprimir ou PDF</Button>}
                 </div></div>
-              <ErrorNote error={file.error ?? result.error} />
+              <ErrorNote error={file.error ?? printed.error ?? result.error} />
               {r.rows.length === 0 ? <Empty title="Nada corresponde a esses filtros" /> : (
                 <div className="table-wrap"><table>
                   <thead><tr>{r.headers.map((h) => <th key={h}>{h}</th>)}</tr></thead>

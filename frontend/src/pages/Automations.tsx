@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { Link, useNavigate, useParams } from 'react-router'
+import { Link, useLocation, useNavigate, useParams } from 'react-router'
 import { api, useApi, useCan, useSave, useSession, useStructure } from '../api'
 import { ago, formatDateTime, plural, STATUS } from '../format'
 import { Button, CheckList, Empty, ErrorNote, Input, Loaded, PageHead, Select, Status } from '../ui'
@@ -12,10 +12,15 @@ interface Run { id: string; status: 'PENDING' | 'DONE' | 'FAILED' | 'SKIPPED'; m
 
 const TRIGGER: Record<string, string> = {
   EMPLOYEE_CREATED: 'Um colaborador é cadastrado', EMPLOYEE_CHANGED: 'Um dado do colaborador muda', EMPLOYEE_DATE: 'Chega uma data do colaborador',
-  TASK_OVERDUE: 'Uma tarefa atrasa', PROCESS_FINISHED: 'Um processo termina', IMPORT_DONE: 'Uma importação é concluída', CONNECTOR_FAILED: 'A busca em uma API falha',
+  TASK_OVERDUE: 'Uma tarefa atrasa', PROCESS_FINISHED: 'Um processo termina', IMPORT_DONE: 'Uma importação é concluída', CONNECTOR_FAILED: 'A busca em uma API falha', MONTHLY: 'Chega um dia útil do mês',
 }
 const FIELD: Record<string, string> = { STATUS: 'Situação', DEPARTMENT: 'Departamento', UNIT: 'Unidade', POSITION: 'Cargo' }
-const DATE: Record<string, string> = { HIRED_ON: 'admissão', TERMINATED_ON: 'desligamento' }
+const DATE: Record<string, [string, string]> = {
+  HIRED_ON: ['Admissão', 'da admissão'], TERMINATED_ON: ['Desligamento', 'do desligamento'], TRIAL_ENDS_ON: ['Fim da experiência', 'do fim da experiência'], VACATION_LIMIT: ['Limite para tirar férias', 'do limite para tirar férias'],
+  VACATION_STARTS_ON: ['Início das férias marcadas', 'do início das férias'], MEDICAL_EXAM_DUE: ['Vencimento do exame periódico', 'do vencimento do exame'], LEAVE_ENDS_ON: ['Retorno previsto do afastamento', 'do retorno do afastamento'],
+}
+/** Zero negativo guarda a escolha de "antes" enquanto a pessoa ainda digita o número. */
+const sign = (days: number) => (days < 0 || Object.is(days, -0) ? -1 : 1)
 const ACTION = { CREATE_TASK: 'Criar tarefa', START_PROCESS: 'Iniciar processo', NOTIFY: 'Avisar pessoas' }
 const RUN = { PENDING: 'Na fila', DONE: 'Executada', FAILED: 'Falhou', SKIPPED: 'Não rodou' }
 const CONFIG: Config = { field: null, days: 0, onlyProblems: false, templateId: null, result: null, department: null, unit: null, position: null, status: null }
@@ -23,7 +28,9 @@ const newAction = (type: Action['type'], me: string | null): Action => ({ type, 
 
 function when({ trigger, config: c }: Rule) {
   if (trigger === 'EMPLOYEE_CHANGED') return `${FIELD[c.field ?? ''] ?? 'Um dado'} do colaborador muda`
-  if (trigger === 'EMPLOYEE_DATE') return c.days === 0 ? `No dia da ${DATE[c.field ?? '']}`.replace('da desl', 'do desl') : `${plural(Math.abs(c.days), 'dia', 'dias')} ${c.days < 0 ? 'antes' : 'depois'} ${c.field === 'HIRED_ON' ? 'da' : 'do'} ${DATE[c.field ?? '']}`
+  const date = DATE[c.field ?? '']?.[1] ?? 'da data'
+  if (trigger === 'EMPLOYEE_DATE') return c.days === 0 ? `No dia ${date}` : `${plural(Math.abs(c.days), 'dia', 'dias')} ${c.days < 0 ? 'antes' : 'depois'} ${date}`
+  if (trigger === 'MONTHLY') return `Todo mês, no ${c.days}º dia útil`
   return TRIGGER[trigger]!
 }
 
@@ -31,6 +38,8 @@ function when({ trigger, config: c }: Rule) {
 const IDEAS: [string, Omit<Rule, 'active'>][] = [
   ['Avaliar o fim da experiência, 40 dias após a admissão', { name: 'Fim da experiência', trigger: 'EMPLOYEE_DATE', config: { ...CONFIG, field: 'HIRED_ON', days: 40 }, actions: [{ ...newAction('CREATE_TASK', null), text: 'Avaliar o contrato de experiência', days: 3, priority: 'HIGH' }] }],
   ['Preparar a chegada de quem é cadastrado', { name: 'Chegada de colaborador', trigger: 'EMPLOYEE_CREATED', config: { ...CONFIG, status: 'ACTIVE' }, actions: [{ ...newAction('CREATE_TASK', null), text: 'Preparar equipamento e acessos', days: 2 }] }],
+  ['Agendar o exame periódico 30 dias antes de vencer', { name: 'Exame periódico', trigger: 'EMPLOYEE_DATE', config: { ...CONFIG, field: 'MEDICAL_EXAM_DUE', days: -30 }, actions: [{ ...newAction('CREATE_TASK', null), text: 'Agendar o exame periódico', days: 5 }] }],
+  ['Abrir o fechamento da folha no 1º dia útil do mês', { name: 'Fechamento mensal', trigger: 'MONTHLY', config: { ...CONFIG, days: 1 }, actions: [newAction('START_PROCESS', null)] }],
   ['Conferir importações com linhas de fora', { name: 'Importação com pendências', trigger: 'IMPORT_DONE', config: { ...CONFIG, onlyProblems: true }, actions: [{ ...newAction('CREATE_TASK', null), text: 'Corrigir as linhas que não entraram', days: 1 }] }],
 ]
 
@@ -86,7 +95,8 @@ function Editor({ id, start, people, me, responsible }: { id?: string; start: Ru
   const c = r.config
   const config = (part: Partial<Config>) => setR({ ...r, config: { ...c, ...part } })
   const action = (i: number, part: Partial<Action>) => setR({ ...r, actions: r.actions.map((a, j) => (i === j ? { ...a, ...part } : a)) })
-  const save = useSave(async () => (id ? (await api('PUT', '/automations/' + id, r), id) : (await api<{ id: string }>('POST', '/automations', r)).id), 'Automação salva.', (saved) => navigate('/automacoes/' + saved, { replace: true }))
+  const past = (useLocation().state as { past?: number } | null)?.past ?? 0
+  const save = useSave(() => api<{ id: string; past: number }>(id ? 'PUT' : 'POST', '/automations' + (id ? '/' + id : ''), r), 'Automação salva.', (saved) => navigate('/automacoes/' + saved.id, { replace: true, state: { past: saved.past } }))
   const remove = useSave(() => api('DELETE', '/automations/' + id), 'Automação excluída.', () => navigate('/automacoes'))
   const about = r.trigger.startsWith('EMPLOYEE_')
   const pick = (kind: 'DEPARTMENTS' | 'UNITS' | 'POSITIONS'): [string, string][] => structure.data?.[kind].map((i) => [i.id, i.name]) ?? []
@@ -95,14 +105,16 @@ function Editor({ id, start, people, me, responsible }: { id?: string; start: Ru
   return (
     <>
       <PageHead title={id ? r.name || 'Automação' : 'Nova automação'} lead={id && responsible ? `Age com o acesso de ${responsible}.` : undefined} />
+      {past > 0 && <p className="note note-warn" role="status">{plural(past, 'pessoa já passou', 'pessoas já passaram')} dessa data e não {past === 1 ? 'entra' : 'entram'} na automação. Se for o caso, crie as tarefas delas à mão.</p>}
       <form className="rule" onSubmit={(e) => { e.preventDefault(); save.mutate(undefined) }}>
         <Input label="Nome" required maxLength={120} value={r.name} onChange={(e) => setR({ ...r, name: e.target.value })} />
         <Part title="Quando">
-          <Select label="Acontecimento" options={Object.entries(TRIGGER)} value={r.trigger} onChange={(e) => setR({ ...r, trigger: e.target.value, config: { ...CONFIG, field: { EMPLOYEE_CHANGED: 'STATUS', EMPLOYEE_DATE: 'HIRED_ON' }[e.target.value] ?? null } })} />
+          <Select label="Acontecimento" options={Object.entries(TRIGGER)} value={r.trigger} onChange={(e) => setR({ ...r, trigger: e.target.value, config: { ...CONFIG, days: e.target.value === 'MONTHLY' ? 1 : 0, field: { EMPLOYEE_CHANGED: 'STATUS', EMPLOYEE_DATE: 'HIRED_ON' }[e.target.value] ?? null } })} />
           {r.trigger === 'EMPLOYEE_CHANGED' && <Select label="Qual dado" options={Object.entries(FIELD)} value={c.field ?? ''} onChange={(e) => config({ field: e.target.value })} />}
-          {r.trigger === 'EMPLOYEE_DATE' && <div className="grid"><Input label="Dias" type="number" min={0} max={365} required value={Math.abs(c.days)} onChange={(e) => config({ days: (c.days < 0 ? -1 : 1) * Number(e.target.value) })} />
-            <Select label="Antes ou depois" options={[['1', 'Depois'], ['-1', 'Antes']]} value={c.days < 0 ? '-1' : '1'} onChange={(e) => config({ days: Math.abs(c.days || 1) * Number(e.target.value) })} />
-            <Select label="De qual data" options={[['HIRED_ON', 'Admissão'], ['TERMINATED_ON', 'Desligamento']]} value={c.field ?? ''} onChange={(e) => config({ field: e.target.value })} /></div>}
+          {r.trigger === 'EMPLOYEE_DATE' && <div className="grid"><Input label="Dias" type="number" min={0} max={365} required value={Math.abs(c.days)} onChange={(e) => config({ days: sign(c.days) * Number(e.target.value) })} />
+            <Select label="Antes ou depois" options={[['1', 'Depois'], ['-1', 'Antes']]} value={String(sign(c.days))} onChange={(e) => config({ days: Math.abs(c.days) * Number(e.target.value) })} />
+            <Select label="De qual data" options={Object.entries(DATE).map(([k, [text]]) => [k, text])} value={c.field ?? ''} onChange={(e) => config({ field: e.target.value })} /></div>}
+          {r.trigger === 'MONTHLY' && <Input label="Qual dia útil" type="number" min={1} max={20} required hint="1 é o primeiro dia útil do mês. Considera os feriados nacionais." value={c.days || ''} onChange={(e) => config({ days: Number(e.target.value) })} />}
         </Part>
         {(about || r.trigger === 'IMPORT_DONE' || r.trigger === 'PROCESS_FINISHED') && <Part title="Se">
           {about && <div className="grid"><Select label="Situação" empty="Qualquer uma" options={Object.entries(STATUS)} value={c.status ?? ''} onChange={(e) => config({ status: e.target.value || null })} />
@@ -145,15 +157,17 @@ const Part = ({ title, children }: { title: string; children: ReactNode }) => <s
 
 function Runs({ id, trigger }: { id: string; trigger: string }) {
   const can = useCan()
+  const retry = useSave((run: string) => api('POST', `/automations/runs/${run}/retry`), 'De volta à fila. Roda em instantes.')
   const path = trigger.startsWith('EMPLOYEE_') ? '/pessoas/' : { TASK_OVERDUE: '/tarefas/', PROCESS_FINISHED: '/processos/', IMPORT_DONE: '/integracoes/importacoes/', CONNECTOR_FAILED: '/integracoes/conexao/' }[trigger]
   return (
     <section className="runs">
       <h2>Execuções</h2>
+      <ErrorNote error={retry.error} />
       <Loaded query={useApi<Run[]>(`/automations/${id}/runs`)}>
         {(list) => list.length === 0 ? <Empty title="Ainda não rodou" /> : (
           <div className="table-wrap"><table>
             <thead><tr><th>Quando</th><th>Situação</th><th>Resultado</th><th>Origem</th></tr></thead>
-            <tbody>{list.map((x) => <tr key={x.id}><td title={formatDateTime(x.createdAt)}>{ago(x.createdAt)}</td><td><Status tone={x.status === 'DONE' ? 'ok' : x.status === 'PENDING' ? 'off' : 'warn'}>{RUN[x.status]}</Status></td><td>{x.message ?? '—'}</td><td>{x.subjectId && can('PEOPLE_VIEW') ? <Link to={path + x.subjectId}>Abrir</Link> : '—'}</td></tr>)}</tbody>
+            <tbody>{list.map((x) => <tr key={x.id}><td title={formatDateTime(x.createdAt)}>{ago(x.createdAt)}</td><td><Status tone={x.status === 'DONE' ? 'ok' : x.status === 'PENDING' ? 'off' : 'warn'}>{RUN[x.status]}</Status></td><td>{x.message ?? '—'} {x.status === 'FAILED' && <Button kind="quiet" busy={retry.isPending} onClick={() => retry.mutate(x.id)}>Tentar de novo</Button>}</td><td>{path && x.subjectId && can('PEOPLE_VIEW') ? <Link to={path + x.subjectId}>Abrir</Link> : '—'}</td></tr>)}</tbody>
           </table></div>
         )}
       </Loaded>

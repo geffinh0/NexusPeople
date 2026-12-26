@@ -77,6 +77,8 @@ public class PeopleController {
             where = " where e.cpf_index = decode(:cpf, 'hex')" + PeopleFilter.scope();
             params.put("cpf", hub.compareKey(EmployeeField.CPF, cpf));
         }
+        // Quem tem exatamente o que foi digitado vem antes de quem só contém as palavras.
+        boolean ranked = params.containsKey("exact");
         long total = db.sql("select count(*) from employee e" + where).params(params).query(Long.class).single();
         var items = db.sql("""
                 select e.id, e.full_name, %s as status, e.hired_on, %s as missing, d.name as department, u.name as unit, p.name as position,
@@ -84,7 +86,10 @@ public class PeopleController {
                        (select count(distinct c.source_id) from employee_claim c where c.employee_id = e.id) as sources
                 from employee e left join department d on d.id = e.department_id left join unit u on u.id = e.unit_id
                 left join job_position p on p.id = e.job_position_id""".formatted(PeopleFilter.SITUATION, PeopleFilter.missing()) + where
-                + " order by lower(e.full_name), e.id limit " + PAGE_SIZE + " offset :offset")
+                + " order by " + (ranked ? """
+                case when search_key(e.full_name) = search_key(:exact)
+                          or exists (select 1 from employee_external_id x where x.employee_id = e.id and lower(x.external_id) = :exact) then 0
+                     when strpos(' ' || search_key(e.full_name) || ' ', ' ' || search_key(:exact) || ' ') > 0 then 1 else 2 end, """ : "") + "lower(e.full_name), e.id limit " + PAGE_SIZE + " offset :offset")
                 .params(params).param("offset", (long) Math.max(page, 0) * PAGE_SIZE).query(Row.class).list();
         return new Page(items, total);
     }
@@ -130,9 +135,11 @@ public class PeopleController {
         var periods = db.sql("select hired_on, terminated_on from employee_period where employee_id = :id order by hired_on desc").param("id", id).query(Period.class).list();
         var placements = db.sql("""
                 select nullif(l.starts_on, '-infinity') as starts_on, d.name as department, u.name as unit, p.name as position, cc.name as cost_center
-                from employee_placement l left join department d on d.id = l.department_id left join unit u on u.id = l.unit_id
+                from (select *, row(unit_id, department_id, job_position_id, cost_center_id) is not distinct from
+                             lag(row(unit_id, department_id, job_position_id, cost_center_id)) over (order by starts_on) as same
+                      from employee_placement where employee_id = :id) l left join department d on d.id = l.department_id left join unit u on u.id = l.unit_id
                 left join job_position p on p.id = l.job_position_id left join cost_center cc on cc.id = l.cost_center_id
-                where l.employee_id = :id order by l.starts_on desc""").param("id", id).query(Placement.class).list();
+                where not l.same or l.starts_on = '-infinity' order by l.starts_on desc""").param("id", id).query(Placement.class).list();
         var absent = db.sql("select s.name from source_absence a join data_source s on s.id = a.source_id where a.employee_id = :id order by 1")
                 .param("id", id).query(String.class).list();
         record Head(String fullName, String status, String[] openConflicts, OffsetDateTime createdAt, OffsetDateTime updatedAt) {}

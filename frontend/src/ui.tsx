@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from 'react'
 
 export function Button({ kind = 'plain', busy, children, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { kind?: 'primary' | 'plain' | 'quiet' | 'danger'; busy?: boolean }) {
   return (
@@ -57,10 +57,12 @@ export function CheckList({ legend, hint, options, value, onChange }: { legend: 
 export function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null)
   const id = useId()
-  useEffect(() => {
-    const dialog = ref.current
-    dialog?.showModal()
-    return () => dialog?.close()
+  // Antes da pintura na entrada e antes de sair da página no fim: assim o foco volta a quem abriu.
+  useLayoutEffect(() => {
+    const dialog = ref.current!, opener = document.activeElement
+    dialog.showModal()
+    dialog.querySelector<HTMLElement>('form input, form select, form textarea')?.focus()
+    return () => { dialog.close(); if (opener instanceof HTMLElement) opener.focus() }
   }, [])
   return (
     <dialog ref={ref} aria-labelledby={id} onCancel={(e) => { e.preventDefault(); onClose() }}>

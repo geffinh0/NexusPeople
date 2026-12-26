@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { api, saveFile, useApi, useCan, useSave, useStructure, type Source } from '../api'
-import { ago, formatDateTime, plural, STATUS } from '../format'
+import { ago, formatDateTime, formatValue, plural, STATUS, STATUS_INPUT } from '../format'
 import { Button, Empty, ErrorNote, Input, Loaded, PageHead, Select, SourceTag, Status } from '../ui'
 import { FIELDS } from './People'
 
@@ -12,7 +12,7 @@ type Counts = Partial<Record<Outcome, number>>
 interface Decision { action: 'CREATE' | 'LINK' | 'SKIP'; employeeId?: string }
 interface Options {
   sheet: string | null; headerLine: number | null; columns: Record<string, string>; dateOrder: 'DMY' | 'MDY'; blankRemoves: boolean
-  values: Record<string, Record<string, string>>; decisions: Record<string, Decision>
+  values: Record<string, Record<string, string>>; decisions: Record<string, Decision>; sameName: boolean
 }
 interface Line {
   line: number; externalId: string | null; name: string | null; outcome: Outcome; messages: string[]
@@ -21,7 +21,7 @@ interface Line {
 interface Preview {
   id: string; fileName: string; sourceId: string; sourceName: string; sameFileAt: string | null; fromTemplate: boolean; sheets: string[]; options: Options
   columns: { index: number; header: string; samples: string[] }[]; problem: string | null; counts: Counts; lines: Line[]
-  unknown: Record<string, { text: string; lines: number }[]>; absent: { id: string; name: string }[]; absentTotal: number
+  unknown: Record<string, { text: string; lines: number }[]>; translated: Record<string, { text: string; value: string; lines: number }[]>; absent: { id: string; name: string }[]; absentTotal: number
 }
 interface Run {
   id: string; fileName: string; sourceId: string; sourceName: string; status: 'DRAFT' | 'DONE' | 'DISCARDED' | 'EXPIRED'; actor: string; mine: boolean
@@ -117,6 +117,7 @@ function Review({ id }: { id: string }) {
   const [only, setOnly] = useState<Outcome | null>(null)
   const [page, setPage] = useState(0)
   const [save, setSave] = useState(true)
+  const [revealed, setRevealed] = useState<Record<string, Record<string, string>>>({})
   const template = useRef<{ used: boolean }>(null)
   const query = useQuery({
     queryKey: ['import-preview', id, options, only, page], staleTime: Infinity, placeholderData: keepPreviousData,
@@ -124,6 +125,7 @@ function Review({ id }: { id: string }) {
   })
   const run = useSave(() => api('POST', `/imports/${id}/run`, { options: options ?? query.data!.options, saveTemplate: save }), 'Importação concluída.')
   const discard = useSave(() => api('POST', `/imports/${id}/discard`), 'Importação descartada.', () => navigate('/integracoes/importacoes'))
+  const reveal = useSave((v: { options: Options; lines: number[] }) => api<Record<string, Record<string, string>>>('POST', `/imports/${id}/sensitive`, v), undefined, (r) => setRevealed((old) => ({ ...old, ...r })))
   if (query.data && !template.current) template.current = { used: query.data.fromTemplate }
 
   return (
@@ -132,7 +134,7 @@ function Review({ id }: { id: string }) {
       <Loaded query={query}>
         {(p) => {
           const o = options ?? p.options
-          const change = (part: Partial<Options>) => { setOptions({ ...o, ...part }); setPage(0); setOnly(null) }
+          const change = (part: Partial<Options>) => { setOptions({ ...o, ...part }); setPage(0); setOnly(null); setRevealed({}) }
           const ready = (p.counts.CREATE ?? 0) + (p.counts.UPDATE ?? 0) + (p.counts.UNCHANGED ?? 0)
           const left = (p.counts.FAILED ?? 0) + (p.counts.PENDING ?? 0)
           return (
@@ -147,6 +149,7 @@ function Review({ id }: { id: string }) {
               {p.problem ? <p className="note note-warn" role="status">{p.problem}</p> : (
                 <>
                   {Object.keys(p.unknown).length > 0 && <Unknown preview={p} options={o} change={change} />}
+                  {Object.keys(p.translated).length > 0 && <Translated preview={p} options={o} change={change} />}
                   <section>
                     <h2>3. Confira as linhas</h2>
                     <div className="outcomes" role="group" aria-label="Filtrar linhas">
@@ -155,7 +158,17 @@ function Review({ id }: { id: string }) {
                         <button type="button" key={k} className={k === 'FAILED' || k === 'PENDING' ? 'attention-count' : ''} aria-pressed={only === k} onClick={() => { setOnly(k); setPage(0) }}><b>{p.counts[k]!.toLocaleString('pt-BR')}</b>{OUTCOME[k]}</button>
                       ))}
                     </div>
-                    <Lines preview={p} decide={(line, d) => { setOptions({ ...o, decisions: { ...o.decisions, [line]: d } }) }} />
+                    <div className="filters">
+                      {((p.counts.PENDING ?? 0) > 0 || o.sameName) && <label className="toggle"><input type="checkbox" checked={o.sameName} onChange={(e) => setOptions({ ...o, sameName: e.target.checked })} />Quem tem o mesmo nome de uma única pessoa do cadastro é essa pessoa</label>}
+                      {can('PEOPLE_SENSITIVE') && p.lines.some((l) => l.cells.some((c) => c.after?.includes('•'))) && (Object.keys(revealed).length > 0
+                        ? <Button onClick={() => setRevealed({})}>Ocultar dados sensíveis</Button>
+                        : <Button busy={reveal.isPending} title="A consulta fica registrada na auditoria" onClick={() => reveal.mutate({ options: o, lines: p.lines.map((l) => l.line) })}>Mostrar dados sensíveis desta página</Button>)}
+                    </div>
+                    <ErrorNote error={reveal.error} />
+                    <Lines preview={p} decisions={o.decisions} revealed={revealed} decide={(line, d) => {
+                      const { [line]: _, ...rest } = o.decisions
+                      setOptions({ ...o, decisions: d ? { ...rest, [line]: d } : rest })
+                    }} />
                     <Pager page={page} total={only ? p.counts[only] ?? 0 : ORDER.reduce((n, k) => n + (p.counts[k] ?? 0), 0)} go={setPage} />
                     {p.absentTotal > 0 && (
                       <details className="absent"><summary>{plural(p.absentTotal, 'pessoa desta fonte não está', 'pessoas desta fonte não estão')} no arquivo</summary>
@@ -226,6 +239,33 @@ function Columns({ preview: p, options: o, change }: { preview: Preview; options
   )
 }
 
+/** O que foi reconhecido por aproximação: quase sempre certo, mas a pessoa precisa poder ver e corrigir. */
+function Translated({ preview: p, options: o, change }: { preview: Preview; options: Options; change: (part: Partial<Options>) => void }) {
+  const structure = useStructure()
+  const total = Object.values(p.translated).reduce((n, l) => n + l.length, 0)
+  return (
+    <details className="absent">
+      <summary>{plural(total, 'texto do arquivo foi traduzido', 'textos do arquivo foram traduzidos')} para os nomes usados aqui</summary>
+      <div className="structure">
+        {Object.entries(p.translated).map(([field, texts]) => {
+          const spec = FIELDS.find((f) => f.field === field)!
+          const choices: [string, string][] = spec.kind ? structure.data?.[spec.kind].map((i) => [i.id, i.name]) ?? [] : Object.entries(STATUS_INPUT)
+          return (
+            <div key={field} className="panel"><h3>{spec.label}</h3><ul>
+              {texts.map((t) => (
+                <li key={t.text}><span>{t.text}<small>{plural(t.lines, 'linha', 'linhas')}</small></span>
+                  <select aria-label={`${spec.label}: ${t.text}`} value={t.value} onChange={(e) => change({ values: { ...o.values, [field]: { ...o.values[field], [t.text]: e.target.value } } })}>
+                    {t.value === 'CREATE' && <option value="CREATE">Criar “{t.text}”</option>}{choices.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+                  </select></li>
+              ))}
+            </ul></div>
+          )
+        })}
+      </div>
+    </details>
+  )
+}
+
 function Unknown({ preview: p, options: o, change }: { preview: Preview; options: Options; change: (part: Partial<Options>) => void }) {
   const can = useCan()
   const structure = useStructure()
@@ -237,7 +277,7 @@ function Unknown({ preview: p, options: o, change }: { preview: Preview; options
       <div className="structure">
         {Object.entries(p.unknown).map(([field, texts]) => {
           const spec = FIELDS.find((f) => f.field === field)!
-          const choices: [string, string][] = spec.kind ? structure.data?.[spec.kind].map((i) => [i.id, i.name]) ?? [] : Object.entries(STATUS)
+          const choices: [string, string][] = spec.kind ? structure.data?.[spec.kind].map((i) => [i.id, i.name]) ?? [] : Object.entries(STATUS_INPUT)
           const create = spec.kind && can('ORG_MANAGE')
           return (
             <div key={field} className="panel">
@@ -259,7 +299,8 @@ function Unknown({ preview: p, options: o, change }: { preview: Preview; options
   )
 }
 
-function Lines({ preview: p, decide }: { preview: Preview; decide: (line: number, d: Decision) => void }) {
+function Lines({ preview: p, decisions, revealed, decide }: { preview: Preview; decisions: Options['decisions']; revealed: Record<string, Record<string, string>>; decide: (line: number, d: Decision | null) => void }) {
+  const clear = (line: number, label: string) => { const v = revealed[line]?.[label]; return v && formatValue(FIELDS.find((f) => f.label === label)!.type, v) }
   return (
     <div className="table-wrap">
       <table>
@@ -279,7 +320,9 @@ function Lines({ preview: p, decide }: { preview: Preview; decide: (line: number
                     {!l.messages.some((m) => m.startsWith('Este CPF')) && <Button onClick={() => decide(l.line, { action: 'CREATE' })}>É outra pessoa</Button>}
                     <Button onClick={() => decide(l.line, { action: 'SKIP' })}>Ignorar linha</Button>
                   </div>
-                ) : l.outcome !== 'FAILED' && l.cells.map((c, i) => <span key={c.label}>{i > 0 && ' · '}{c.label}: {l.outcome === 'UPDATE' && c.before && <>{show(c.before)} → </>}<b>{show(c.after)}</b></span>)}
+                ) : l.outcome !== 'FAILED' && l.cells.map((c, i) => <span key={c.label}>{i > 0 && ' · '}{c.label}: {l.outcome === 'UPDATE' && c.before && <>{show(c.before)} → </>}<b>{clear(l.line, c.label) ?? show(c.after)}</b></span>)}
+                {decisions[l.line] ? <Button kind="quiet" onClick={() => decide(l.line, null)}>Desfazer escolha</Button>
+                  : (l.outcome === 'CREATE' || l.outcome === 'UPDATE') && <Button kind="quiet" aria-label={`Ignorar a linha ${l.line}`} onClick={() => decide(l.line, { action: 'SKIP' })}>Ignorar</Button>}
               </td>
             </tr>
           ))}
@@ -303,6 +346,7 @@ function Result({ run }: { run: Run }) {
     <>
       <Link className="back" to="/integracoes/importacoes">← Importações</Link>
       <PageHead title={run.fileName} lead={<><SourceTag id={run.sourceId} name={run.sourceName} /> Importado por {run.actor} em {formatDateTime(run.finishedAt!)}</>}>
+        {can('PEOPLE_VIEW') && <Link className="btn" to={'/pessoas?absentFrom=' + run.sourceId}>Quem não veio no arquivo</Link>}
         {can('PEOPLE_VIEW') && <Link className="btn btn-primary" to={'/pessoas?importId=' + run.id}>Ver colaboradores</Link>}
       </PageHead>
       <dl className="result">

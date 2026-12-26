@@ -6,10 +6,10 @@ Camada que conecta os sistemas de RH que a empresa já usa. Visão, módulos e f
 
 - Fase 1, Fundação: autenticação, empresas isoladas, usuários e perfis, estrutura, fontes de dados, base do Data Hub (origem de cada dado, divergências, fonte oficial) e auditoria.
 - Fase 2, Importação: planilhas CSV e XLSX com reconhecimento de colunas, tradução de valores, prévia linha a linha, detecção de duplicidades, mapeamento guardado por fonte e histórico.
-- Fase 3, Dashboard e análises: painel com indicadores do quadro, filtros e período, painéis próprios e compartilhados, e relatórios com exportação em CSV, XLSX e PDF (pela impressão). Absenteísmo, férias e horas extras dependem de dados que as fontes ainda não enviam.
-- Fase 4, Central operacional: tarefas com prazo, subtarefas, participantes, comentários e repetição; processos a partir de modelos, com aprovações; calendário e avisos dentro da plataforma. Anexar documentos fica para a gestão documental.
+- Fase 3, Dashboard e análises: painel com indicadores do quadro, filtros e período, painéis próprios e compartilhados, e relatórios com exportação em CSV, XLSX e PDF (pela impressão). Traz também vencimentos (experiência, férias, exames, retornos) e fechamento do mês, para comparar um com o outro. Absenteísmo e horas extras dependem de dados que as fontes ainda não enviam.
+- Fase 4, Central operacional: tarefas com prazo, subtarefas, participantes, comentários e repetição; processos a partir de modelos, com aprovações, campos restritos e prazos em dia útil; pedidos ao RH; carga da equipe; calendário e avisos dentro da plataforma. Anexar documentos fica para a gestão documental.
 - Fase 5, Conexões por API: endereço, credencial cifrada, páginas, teste, agendamento, novas tentativas, histórico e aviso de falha. Serve a qualquer API que devolva JSON; o que chega passa pela mesma conferência das planilhas. Sistemas da rede interna precisam estar em `NEXUS_INTERNAL_HOSTS`.
-- Fase 6, Automações: quando algo acontece (cadastro, mudança, data do colaborador, tarefa atrasada, processo encerrado, importação, falha de API), se atender às condições, cria tarefa, inicia processo ou avisa. Com histórico, sem repetição e com trava para cargas grandes.
+- Fase 6, Automações: quando algo acontece (cadastro, mudança, data do colaborador, tarefa atrasada, processo encerrado, importação, falha de API, dia útil do mês), se atender às condições, cria tarefa, inicia processo ou avisa. Com histórico, sem repetição e com trava para cargas grandes.
 - Fase 6, Assistente: perguntas em português sobre quadro, turnover, tarefas, processos e integrações, respondidas com consultas feitas no acesso de quem pergunta. Propõe tarefas, que só existem se a pessoa confirmar. Vem desligado.
 - Fase 7, Expansão: só o que não depende de decisão comercial, como backup e instalação na tela inicial do celular (pelo navegador, com conexão). Conectores de fornecedores específicos, planos e cobrança seguem em aberto.
 
@@ -72,6 +72,9 @@ cd frontend && npm install && npm run dev   # http://localhost:5173
 
 - Importação: até 10 MB e 10 mil linhas por arquivo. O formato `.xls` antigo precisa ser salvo como `.xlsx`. O arquivo fica cifrado enquanto é rascunho (até 24 h) e é apagado ao concluir; reprocessar é enviar de novo, o que não duplica ninguém.
 - Uma pessoa com dois contratos ao mesmo tempo na mesma fonte ainda não é suportada: a importação aponta o caso em vez de adivinhar.
+- Feriados: só os nacionais. Estaduais e municipais ainda não entram no cálculo de dia útil.
+- Uma mudança de lotação é registrada a partir do dia em que passa a valer; não há agendamento para o futuro. Na importação, ela vale do dia do envio. O histórico de lotação anterior a esta versão não existe: vale a lotação que estava no cadastro.
+- Juntar cadastros repetidos não pode ser desfeito.
 - Não há envio de e-mail: quem convida copia o link e o repassa. Pelo mesmo motivo não há "esqueci minha senha".
 - Retenção de dados e atendimento a titulares (LGPD) ainda não estão implementados: os prazos dependem do jurídico da empresa.
 - Automações olham datas até três dias para trás se o servidor ficar parado.

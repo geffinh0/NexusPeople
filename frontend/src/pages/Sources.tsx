@@ -1,9 +1,10 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { useForm } from 'react-hook-form'
-import { Link } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
 import { api, useApi, useCan, useSave, type Source } from '../api'
-import { ago, CATEGORY, METHOD, plural } from '../format'
-import { Button, Dialog, ErrorNote, Field, Input, Loaded, PageHead, Select, SourceTag, Status } from '../ui'
+import { FIELDS } from './People'
+import { ago, CATEGORY, formatValue, METHOD, plural, STATUS } from '../format'
+import { Button, Dialog, Empty, ErrorNote, Field, Input, Loaded, PageHead, Select, SourceTag, Status } from '../ui'
 
 export function Sources() {
   const can = useCan()
@@ -54,7 +55,7 @@ function SourceForm({ source, onClose }: { source?: Source; onClose: () => void 
         <Input label="Fornecedor" {...form.register('vendor')} />
         <div className="grid">
           <Select label="Categoria" options={Object.entries(CATEGORY)} {...form.register('category')} />
-          <Select label="Como os dados chegam" options={Object.entries(METHOD)} {...form.register('method')} />
+          <Select label="Como os dados chegam" options={Object.entries(METHOD).filter(([m]) => (m !== 'WEBHOOK' && m !== 'DATABASE') || m === source?.method)} {...form.register('method')} />
         </div>
         <Input label="Atualização esperada, em dias" type="number" min={1} max={3650} hint="Passado esse prazo sem receber dados, a fonte aparece como desatualizada." {...form.register('freshnessDays')} />
         <Field label="Observações" hint="Não registre senhas nem chaves de acesso aqui.">{(ids) => <textarea rows={3} {...ids} {...form.register('notes')} />}</Field>
@@ -100,3 +101,56 @@ export function Authorities() {
     </>
   )
 }
+
+interface ComparedPerson { id: string; fullName: string; department: string | null; status: string }
+interface Comparison {
+  both: number; onlyA: ComparedPerson[]; totalOnlyA: number; onlyB: ComparedPerson[]; totalOnlyB: number; totalDifferences: number
+  differences: { id: string; fullName: string; field: string; label: string; a: string | null; b: string | null }[]
+}
+
+export function Compare() {
+  const sources = useApi<Source[]>('/sources')
+  const [params, setParams] = useSearchParams()
+  const a = params.get('a') ?? '', b = params.get('b') ?? ''
+  const query = useApi<Comparison>(`/sources/compare?a=${a}&b=${b}`, !!a && !!b && a !== b)
+  const name = (id: string) => sources.data?.find((s) => s.id === id)?.name ?? ''
+  const pick = (key: 'a' | 'b', label: string) => <Select label={label} empty="Escolha…" options={sources.data?.filter((s) => s.active).map((s) => [s.id, s.name]) ?? []} value={params.get(key) ?? ''} onChange={(e) => setParams((p) => { p.set(key, e.target.value); return p }, { replace: true })} />
+  return (
+    <>
+      <PageHead title="Comparar fontes" lead="Quem está em um sistema e falta no outro, e o que os dois informam de forma diferente. Considera quem está no quadro hoje." />
+      <div className="filters">{pick('a', 'Uma fonte')}{pick('b', 'Outra fonte')}</div>
+      {!a || !b || a === b ? <Empty title="Escolha duas fontes diferentes"><p>Por exemplo, a folha e o plano de saúde.</p></Empty> : (
+        <Loaded query={query}>
+          {(c) => (
+            <>
+              <p className="count">{plural(c.both, 'pessoa está', 'pessoas estão')} nas duas fontes.</p>
+              <Only title={`Em ${name(a)}, mas não em ${name(b)}`} list={c.onlyA} total={c.totalOnlyA} />
+              <Only title={`Em ${name(b)}, mas não em ${name(a)}`} list={c.onlyB} total={c.totalOnlyB} />
+              <Part title="Informações diferentes" none="Nenhuma." total={c.totalDifferences} shown={c.differences.length}>
+                <thead><tr><th>Colaborador</th><th>Campo</th><th>{name(a)}</th><th>{name(b)}</th></tr></thead>
+                <tbody>{c.differences.map((d) => {
+                  const type = FIELDS.find((f) => f.field === d.field)?.type ?? 'TEXT'
+                  return <tr key={d.id + d.field}><td><Link to={'/pessoas/' + d.id}><b>{d.fullName}</b></Link></td><td>{d.label}</td>{[d.a, d.b].map((v, i) => <td key={i}>{v === null ? <span className="muted">Valor sensível</span> : formatValue(type, v)}</td>)}</tr>
+                })}</tbody>
+              </Part>
+            </>
+          )}
+        </Loaded>
+      )}
+    </>
+  )
+}
+
+const Only = ({ title, list, total }: { title: string; list: ComparedPerson[]; total: number }) => (
+  <Part title={title} total={total} shown={list.length}>
+    <thead><tr><th>Colaborador</th><th>Departamento</th><th>Situação</th></tr></thead>
+    <tbody>{list.map((p) => <tr key={p.id}><td><Link to={'/pessoas/' + p.id}><b>{p.fullName}</b></Link></td><td>{p.department ?? '—'}</td><td>{STATUS[p.status]}</td></tr>)}</tbody>
+  </Part>
+)
+
+const Part = ({ title, total, shown, none = 'Ninguém.', children }: { title: string; total: number; shown: number; none?: string; children: ReactNode }) => (
+  <section className="runs"><h2>{title} ({total.toLocaleString('pt-BR')})</h2>
+    {total === 0 ? <p className="calm">{none}</p> : <div className="table-wrap"><table>{children}</table></div>}
+    {total > shown && <p className="muted">Mostrando os primeiros {shown}.</p>}
+  </section>
+)

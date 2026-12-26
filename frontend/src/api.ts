@@ -1,8 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useRef } from 'react'
 import { toast } from './ui'
 
 export type Permission =
-  | 'PEOPLE_VIEW' | 'PEOPLE_EDIT' | 'PEOPLE_RESOLVE' | 'PEOPLE_SENSITIVE' | 'SOURCES_VIEW' | 'SOURCES_MANAGE' | 'IMPORTS_RUN' | 'REPORTS_EXPORT' | 'VIEWS_SHARE' | 'TASKS_USE' | 'TASKS_MANAGE' | 'AUTOMATIONS_MANAGE' | 'ASSISTANT_USE'
+  | 'PEOPLE_VIEW' | 'PEOPLE_EDIT' | 'PEOPLE_RESOLVE' | 'PEOPLE_SENSITIVE' | 'PAYROLL_TOTALS' | 'SOURCES_VIEW' | 'SOURCES_MANAGE' | 'IMPORTS_RUN' | 'REPORTS_EXPORT' | 'VIEWS_SHARE' | 'TASKS_USE' | 'TASKS_MANAGE' | 'AUTOMATIONS_MANAGE' | 'ASSISTANT_USE'
   | 'ORG_MANAGE' | 'USERS_VIEW' | 'USERS_MANAGE' | 'ROLES_MANAGE' | 'COMPANY_MANAGE' | 'AUDIT_VIEW'
 
 export interface Session {
@@ -31,6 +32,10 @@ export interface PersonField {
 export interface Person {
   id: string; fullName: string; status: string; fields: PersonField[]
   externalIds: { sourceId: string; sourceName: string; externalId: string }[]
+  periods: { hiredOn: string | null; terminatedOn: string | null }[]
+  placements: { startsOn: string | null; department: string | null; unit: string | null; position: string | null; costCenter: string | null }[]
+  /** Fontes que já informaram esta pessoa e não a trouxeram no último arquivo completo. */
+  absentFrom: string[]
   createdAt: string; updatedAt: string
 }
 
@@ -79,9 +84,9 @@ export function saveFile(content: Blob, name: string) {
   URL.revokeObjectURL(link.href)
 }
 
-export async function download(path: string, body: unknown) {
-  const response = await send('POST', path, body)
-  saveFile(await response.blob(), /filename="([^"]+)"/.exec(response.headers.get('Content-Disposition') ?? '')?.[1] ?? 'arquivo')
+export async function download(path: string, body?: unknown) {
+  const response = await send(body === undefined ? 'GET' : 'POST', path, body)
+  saveFile(await response.blob(), /filename="?([^";]+)"?/.exec(response.headers.get('Content-Disposition') ?? '')?.[1] ?? 'arquivo')
 }
 
 export const useApi = <T>(path: string, enabled = true) =>
@@ -90,15 +95,25 @@ export const useApi = <T>(path: string, enabled = true) =>
 /** Grava e atualiza tudo o que está em tela: os dados do Hub se relacionam entre si. */
 export function useSave<V, R = void>(run: (value: V) => Promise<R>, message?: string, done?: (result: R) => void) {
   const client = useQueryClient()
-  return useMutation({
+  const running = useRef(new Set<string>())
+  const mutation = useMutation({
     mutationFn: run,
+    onSettled: (_, __, value) => { running.current.delete(keyOf(value)) },
     onSuccess: async (result) => {
       await client.invalidateQueries({ predicate: (q) => q.queryKey[0] !== 'import-preview' })
       if (message) toast(message)
       done?.(result)
     },
   })
+  // O botão só se desabilita na próxima pintura; um clique duplo antes disso gravaria duas vezes.
+  const mutate = ((value: V, options) => {
+    if (running.current.has(keyOf(value))) return
+    running.current.add(keyOf(value))
+    mutation.mutate(value, options)
+  }) as typeof mutation.mutate
+  return { ...mutation, mutate }
 }
+const keyOf = (value: unknown) => JSON.stringify(value) ?? ''
 
 export const useSession = () => useApi<Session>('/session')
 export function useCan() {

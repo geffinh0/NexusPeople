@@ -2,14 +2,14 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { Link, useNavigate, useSearchParams } from 'react-router'
-import { api, useApi, useCan, useSave, useStructure, type FieldType, type Source, type StructureKind } from '../api'
-import { ago, formatDate, parseMoney, plural, STATUS } from '../format'
+import { api, ApiError, useApi, useCan, useSave, useStructure, type FieldType, type Source, type StructureKind } from '../api'
+import { ago, formatDate, parseMoney, plural, STATUS, STATUS_FILTER, STATUS_INPUT, statusTone, today } from '../format'
 import { Button, Empty, ErrorNote, Input, Loaded, PageHead, Select, Status } from '../ui'
 
-interface Row { id: string; fullName: string; status: string; hiredOn: string | null; department: string | null; unit: string | null; position: string | null; conflicts: number; sources: number; updatedAt: string }
+interface Row { id: string; fullName: string; status: string; hiredOn: string | null; department: string | null; unit: string | null; position: string | null; conflicts: number; sources: number; updatedAt: string; missing: string }
 const PAGE = 50
 /** Filtros que só chegam por um indicador. */
-const CONTEXT: [string, string[]][] = [['Admissão de', ['hiredFrom', 'hiredTo']], ['Desligamento de', ['terminatedFrom', 'terminatedTo']], ['No quadro em', ['onDate']], ['Um só cargo', ['position']], ['Sem data de admissão ou desligamento', ['undated']]]
+const CONTEXT: [string, string[]][] = [['Admissão de', ['hiredFrom', 'hiredTo']], ['Desligamento de', ['terminatedFrom', 'terminatedTo']], ['No quadro em', ['onDate']], ['Um só cargo', ['position']], ['Sem data de admissão ou desligamento', ['undated']], ['Fora do último arquivo da fonte', ['absentFrom']]]
 
 export function People() {
   const can = useCan()
@@ -38,8 +38,8 @@ export function People() {
     <>
       <PageHead title="Pessoas">{can('PEOPLE_EDIT') && <Link className="btn btn-primary" to="/pessoas/nova">Cadastrar colaborador</Link>}</PageHead>
       <div className="filters" role="search">
-        <Input label="Buscar" type="search" placeholder="Nome ou matrícula" value={text} onChange={(e) => setText(e.target.value)} />
-        <Select label="Situação" empty="Todas" options={Object.entries(STATUS)} value={params.get('status') ?? ''} onChange={(e) => set('status', e.target.value)} />
+        <Input label="Buscar" type="search" placeholder="Nome, matrícula ou e-mail" value={text} onChange={(e) => setText(e.target.value)} />
+        <Select label="Situação" empty="Todas" options={Object.entries(STATUS_FILTER)} value={params.get('status') ?? ''} onChange={(e) => set('status', e.target.value)} />
         <Select label="Departamento" empty="Todos" options={options('DEPARTMENTS')} value={params.get('department') ?? ''} onChange={(e) => set('department', e.target.value)} />
         <Select label="Unidade" empty="Todas" options={options('UNITS')} value={params.get('unit') ?? ''} onChange={(e) => set('unit', e.target.value)} />
         {sources.data && <Select label="Fonte" empty="Todas" options={sources.data.map((s) => [s.id, s.name])} value={params.get('source') ?? ''} onChange={(e) => set('source', e.target.value)} />}
@@ -64,9 +64,9 @@ export function People() {
                 <tbody>
                   {items.map((r) => (
                     <tr key={r.id}>
-                      <td><Link to={'/pessoas/' + r.id}><b>{r.fullName}</b></Link><small>{r.position ?? 'Cargo não informado'}</small></td>
+                      <td><Link to={'/pessoas/' + r.id}><b>{r.fullName}</b></Link><small>{r.position ?? 'Cargo não informado'}</small>{params.get('incomplete') === 'true' && r.missing && <small className="late">Falta: {r.missing}</small>}</td>
                       <td>{r.department ?? '—'}</td><td>{r.unit ?? '—'}</td><td>{r.hiredOn ? formatDate(r.hiredOn) : '—'}</td>
-                      <td><Status tone={r.status === 'ACTIVE' ? 'ok' : r.status === 'ON_LEAVE' ? 'warn' : 'off'}>{STATUS[r.status]}</Status></td>
+                      <td><Status tone={statusTone(r.status)}>{STATUS[r.status]}</Status></td>
                       <td>{r.sources} {r.conflicts > 0 && <Status tone="warn">{plural(r.conflicts, 'divergência', 'divergências')}</Status>}</td>
                       <td>{ago(r.updatedAt)}</td>
                     </tr>
@@ -88,20 +88,28 @@ export function People() {
   )
 }
 
-export const FIELDS: { field: string; label: string; type: FieldType; sensitive?: boolean; kind?: StructureKind }[] = [
+export const FIELDS: { field: string; label: string; type: FieldType; sensitive?: boolean; kind?: StructureKind; group?: string }[] = [
   { field: 'FULL_NAME', label: 'Nome completo', type: 'TEXT' }, { field: 'CPF', label: 'CPF', type: 'CPF', sensitive: true },
   { field: 'EMAIL', label: 'E-mail corporativo', type: 'EMAIL' }, { field: 'STATUS', label: 'Situação', type: 'STATUS' },
   { field: 'HIRED_ON', label: 'Admissão', type: 'DATE' }, { field: 'TERMINATED_ON', label: 'Desligamento', type: 'DATE' },
   { field: 'UNIT', label: 'Unidade', type: 'REFERENCE', kind: 'UNITS' }, { field: 'DEPARTMENT', label: 'Departamento', type: 'REFERENCE', kind: 'DEPARTMENTS' },
   { field: 'POSITION', label: 'Cargo', type: 'REFERENCE', kind: 'POSITIONS' }, { field: 'COST_CENTER', label: 'Centro de custo', type: 'REFERENCE', kind: 'COST_CENTERS' },
   { field: 'WORK_SCHEDULE', label: 'Jornada', type: 'TEXT' }, { field: 'SALARY', label: 'Salário', type: 'MONEY', sensitive: true },
+  ...([
+    ['Contato', [['PHONE', 'Telefone', 'TEXT'], ['BIRTH_DATE', 'Nascimento', 'DATE', true], ['EMERGENCY_CONTACT', 'Contato de emergência', 'TEXT', true], ['MANAGER', 'Gestor direto', 'TEXT']]],
+    ['Prazos', [['TRIAL_ENDS_ON', 'Fim da experiência', 'DATE'], ['VACATION_LIMIT', 'Limite para tirar férias', 'DATE'], ['VACATION_STARTS_ON', 'Início das férias marcadas', 'DATE'],
+      ['MEDICAL_EXAM_DUE', 'Vencimento do exame periódico', 'DATE'], ['LEAVE_ENDS_ON', 'Retorno previsto do afastamento', 'DATE'], ['TERMINATION_REASON', 'Motivo do desligamento', 'TEXT']]],
+    ['Benefícios', [['TRANSPORT_VOUCHER', 'Vale-transporte', 'TEXT'], ['MEAL_VOUCHER', 'Vale-refeição ou alimentação', 'TEXT'], ['HEALTH_PLAN', 'Plano de saúde', 'TEXT']]],
+  ] as [string, [string, string, FieldType, boolean?][]][]).flatMap(([group, list]) => list.map(([field, label, type, sensitive]) => ({ field, label, type, sensitive, group }))),
 ]
+/** Lotação: muda a partir de uma data, para o histórico por departamento ficar certo. */
+export const PLACEMENT = ['UNIT', 'DEPARTMENT', 'POSITION', 'COST_CENTER']
 
 /** Controle adequado ao tipo do campo. Usado no cadastro e na edição de um único campo. */
 export function ValueInput({ field, ...rest }: { field: string } & React.InputHTMLAttributes<HTMLInputElement> & React.SelectHTMLAttributes<HTMLSelectElement>) {
   const structure = useStructure()
   const spec = FIELDS.find((f) => f.field === field)!
-  if (spec.type === 'STATUS') return <Select label={spec.label} options={Object.entries(STATUS)} {...rest} />
+  if (spec.type === 'STATUS') return <Select label={spec.label} options={Object.entries(STATUS_INPUT)} {...rest} />
   if (spec.kind) return <Select label={spec.label} empty="Não informado" options={structure.data?.[spec.kind].filter((i) => i.active || i.id === rest.value || i.id === rest.defaultValue).map((i) => [i.id, i.name]) ?? []} {...rest} />
   return <Input label={spec.label} type={spec.type === 'DATE' ? 'date' : spec.type === 'EMAIL' ? 'email' : 'text'} inputMode={spec.type === 'MONEY' ? 'decimal' : spec.type === 'CPF' ? 'numeric' : undefined}
     placeholder={spec.type === 'MONEY' ? '0,00' : undefined} autoComplete="off" {...rest} />
@@ -127,21 +135,77 @@ function NewPersonForm({ sources }: { sources: Source[] }) {
   const can = useCan()
   const navigate = useNavigate()
   const form = useForm<Record<string, string>>({ defaultValues: { sourceId: sources.find((s) => s.builtin)?.id, STATUS: 'ACTIVE' } })
-  const save = useSave(({ sourceId, externalId, ...raw }: Record<string, string>) => api<{ id: string }>('POST', '/people', {
-    sourceId, externalId, values: Object.fromEntries(Object.entries(raw).filter(([, v]) => v).map(([k, v]) => [k, toApi(k, v)])),
+  const save = useSave(({ sameName, v: { sourceId, externalId, ...raw } }: { sameName: boolean; v: Record<string, string> }) => api<{ id: string }>('POST', '/people', {
+    sourceId, externalId, sameName, values: Object.fromEntries(Object.entries(raw).filter(([, v]) => v).map(([k, v]) => [k, toApi(k, v)])),
   }), 'Colaborador cadastrado.', ({ id }) => navigate('/pessoas/' + id))
+  const fields = FIELDS.filter((f) => !f.sensitive || can('PEOPLE_SENSITIVE'))
   return (
-    <form className="panel" onSubmit={form.handleSubmit((v) => save.mutate(v))}>
+    <form className="panel" onSubmit={form.handleSubmit((v) => save.mutate({ sameName: false, v }))}>
       <div className="grid">
         <SourceSelect sources={sources} {...form.register('sourceId')} />
         <Input label="Matrícula nesta fonte" hint="Liga este cadastro ao registro do sistema de origem." autoComplete="off" {...form.register('externalId')} />
       </div>
       <hr />
       <div className="grid">
-        {FIELDS.filter((f) => !f.sensitive || can('PEOPLE_SENSITIVE')).map((f) => <ValueInput key={f.field} field={f.field} required={f.field === 'FULL_NAME'} {...form.register(f.field)} />)}
+        {fields.filter((f) => !f.group).map((f) => <ValueInput key={f.field} field={f.field} required={f.field === 'FULL_NAME'} {...form.register(f.field)} />)}
       </div>
+      {['Contato', 'Prazos', 'Benefícios'].map((g) => (
+        <details key={g} className="more"><summary>{g}</summary><div className="grid">{fields.filter((f) => f.group === g).map((f) => <ValueInput key={f.field} field={f.field} {...form.register(f.field)} />)}</div></details>
+      ))}
       <ErrorNote error={save.error} />
-      <div className="form-actions"><Button type="submit" kind="primary" busy={save.isPending}>Cadastrar</Button><Link className="btn btn-quiet" to="/pessoas">Cancelar</Link></div>
+      <div className="form-actions"><Button type="submit" kind="primary" busy={save.isPending}>Cadastrar</Button>
+        {save.error instanceof ApiError && save.error.status === 409 && save.error.message.includes('confirme') && <Button onClick={form.handleSubmit((v) => save.mutate({ sameName: true, v }))}>É outra pessoa, cadastrar mesmo assim</Button>}<Link className="btn btn-quiet" to="/pessoas">Cancelar</Link></div>
     </form>
+  )
+}
+
+/** Procura um colaborador pelo nome ou matrícula. */
+export function PersonPicker({ label = 'Colaborador', hint, value, onChange }: { label?: string; hint?: string; value?: { id: string; name: string }; onChange: (p?: { id: string; name: string }) => void }) {
+  const [search, setSearch] = useState('')
+  const found = useApi<{ items: Row[] }>('/people?q=' + encodeURIComponent(search), search.length > 1 && !value)
+  if (value) return <p className="note">{label}: {value.name} <Button kind="quiet" onClick={() => onChange(undefined)}>Trocar</Button></p>
+  return (
+    <div className="picker">
+      <Input label={label} type="search" placeholder="Busque pelo nome ou matrícula" hint={hint} value={search} onChange={(e) => setSearch(e.target.value)} />
+      {search.length > 1 && found.data && (
+        <ul className="choices">
+          {found.data.items.slice(0, 6).map((p) => <li key={p.id}><Button kind="quiet" onClick={() => onChange({ id: p.id, name: p.fullName })}>{p.fullName}<small>{[p.department, STATUS[p.status]].filter(Boolean).join(', ')}</small></Button></li>)}
+          {found.data.items.length === 0 && <li>Ninguém encontrado.</li>}
+        </ul>
+      )}
+    </div>
+  )
+}
+
+export interface Due { id: string; fullName: string; department: string | null; field: string; label: string; date: string }
+
+export function Deadlines() {
+  const [params, setParams] = useSearchParams()
+  const structure = useStructure()
+  const set = (name: string, value: string) => setParams((p) => { if (value) p.set(name, value); else p.delete(name); return p }, { replace: true })
+  const days = params.get('days') ?? '60', only = params.get('campo') ?? ''
+  const query = useApi<Due[]>('/people/due?' + new URLSearchParams({ days, ...(params.get('department') ? { department: params.get('department')! } : {}), ...(params.get('unit') ? { unit: params.get('unit')! } : {}) }))
+  const options = (kind: StructureKind): [string, string][] => structure.data?.[kind].map((i) => [i.id, i.name]) ?? []
+  return (
+    <>
+      <PageHead title="Vencimentos" lead="Datas do cadastro de quem está no quadro: experiência, férias, exames e retornos." />
+      <div className="filters">
+        <Select label="Até" options={[['15', 'Próximos 15 dias'], ['30', 'Próximos 30 dias'], ['60', 'Próximos 60 dias'], ['90', 'Próximos 90 dias'], ['365', 'Próximos 12 meses']]} value={days} onChange={(e) => set('days', e.target.value)} />
+        <Select label="Assunto" empty="Todos" options={FIELDS.filter((f) => f.group === 'Prazos' && f.type === 'DATE').map((f) => [f.field, f.label])} value={only} onChange={(e) => set('campo', e.target.value)} />
+        <Select label="Departamento" empty="Todos" options={options('DEPARTMENTS')} value={params.get('department') ?? ''} onChange={(e) => set('department', e.target.value)} />
+        <Select label="Unidade" empty="Todas" options={options('UNITS')} value={params.get('unit') ?? ''} onChange={(e) => set('unit', e.target.value)} />
+      </div>
+      <Loaded query={query}>
+        {(all) => {
+          const list = all.filter((d) => !only || d.field === only)
+          return list.length === 0 ? <Empty title="Nada vence nesse período"><p>As datas vêm do cadastro de cada pessoa ou das planilhas importadas.</p></Empty> : (
+            <div className="table-wrap"><table>
+              <thead><tr><th>Data</th><th>Assunto</th><th>Colaborador</th><th>Departamento</th></tr></thead>
+              <tbody>{list.map((d) => <tr key={d.id + d.field}><td className={d.date < today() ? 'late nowrap' : 'nowrap'}>{formatDate(d.date)}{d.date < today() && <small className="late">Vencido</small>}</td><td>{d.label}</td><td><Link to={'/pessoas/' + d.id}><b>{d.fullName}</b></Link></td><td>{d.department ?? '—'}</td></tr>)}</tbody>
+            </table></div>
+          )
+        }}
+      </Loaded>
+    </>
   )
 }

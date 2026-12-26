@@ -76,7 +76,7 @@ input[type=checkbox] { width: 17px; height: 17px; accent-color: var(--teal); mar
 .field label, .checklist legend { font-weight: 580; font-size: 14px; }
 .field-hint { font-size: 13px; color: var(--ink-2); }
 .field-error { font-size: 13px; color: var(--red); }
-form > .field, form > .grid, form > .checklist, form > .toggle, form > .note, form > p { margin-top: 16px; }
+form > .field, form > .picker, form > .grid, form > .checklist, form > .toggle, form > .note, form > p { margin-top: 16px; }
 form.panel > :first-child { margin-top: 0; }
 .toggle, .checklist label { display: flex; align-items: center; gap: 8px; min-height: 32px; }
 .checklist { border: 0; padding: 0; min-width: 0; }
@@ -129,16 +129,16 @@ dialog h2 { font-size: 20px; }
 .headline .headline-main b { font-size: 60px; line-height: 1; }
 .attention, .steps, .feeds { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
 .attention li + li, .steps li + li, .feeds li + li { border-top: 1px solid #e8eeec; }
-.attention a, .steps a { display: block; padding: 14px 20px; text-decoration: none; color: var(--ink); }
+.attention a, .steps li > * { display: block; padding: 14px 20px; text-decoration: none; color: var(--ink); }
 .attention a:hover, .steps a:hover { background: #f7faf9; }
-.attention a > span, .steps a > span:not(.status) { display: block; color: var(--ink-2); }
+.attention a > span, .steps li > * > span:not(.status) { display: block; color: var(--ink-2); }
 .attention b { color: var(--amber-ink); }
 .steps { counter-reset: s; }
 .steps li { counter-increment: s; }
-.steps a { padding-left: 56px; position: relative; }
-.steps a::before { content: counter(s); position: absolute; left: 20px; top: 14px; width: 24px; height: 24px; border-radius: 50%; background: var(--mist); color: var(--teal-dark); font-weight: 600; font-size: 13px; display: grid; place-items: center; }
+.steps li > * { padding-left: 56px; position: relative; }
+.steps li > *::before { content: counter(s); position: absolute; left: 20px; top: 14px; width: 24px; height: 24px; border-radius: 50%; background: var(--mist); color: var(--teal-dark); font-weight: 600; font-size: 13px; display: grid; place-items: center; }
 .steps .done b { color: var(--ink-2); }
-.steps .done a::before { content: '✓'; background: var(--teal); color: #fff; }
+.steps .done > *::before { content: '✓'; background: var(--teal); color: #fff; }
 .calm { color: var(--ink-2); }
 .feeds li { display: grid; grid-template-columns: 1.6fr 1fr 1fr 1.4fr; gap: 4px 16px; padding: 13px 20px; color: var(--ink-2); }
 .feeds .source-tag { color: var(--ink); }
@@ -317,7 +317,18 @@ td .actions .btn { margin-block: 0; min-height: 32px; padding-block: 4px; }
 .gate form { width: min(360px, 100%); display: grid; }
 .gate form .btn { margin-top: 20px; }
 
+.more { border-top: 1px solid var(--line); margin-top: 20px; padding-top: 14px; }
+.more summary { cursor: pointer; font-weight: 600; }
+.more[open] summary { margin-bottom: 14px; }
+.section-link { margin-bottom: 14px; font-size: 14px; }
+.fact-more { padding: 8px 16px; border-top: 1px solid #e8eeec; }
+.menu .badge { margin-left: 8px; }
+.calendar a.more-link { background: none; color: var(--teal); }
+.choices .btn { display: block; text-align: left; white-space: normal; width: 100%; }
+.choices li:not(:has(.btn)) { padding: 8px; }
+
 @media print {
+  .bar-track i, .legend i, .status { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
   .rail, .no-print, .toast, .page-head .actions { display: none !important; }
   .shell { display: block; }
   .shell > main { padding: 0; max-width: none; }

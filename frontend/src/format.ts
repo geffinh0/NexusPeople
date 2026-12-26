@@ -1,4 +1,9 @@
-export const STATUS: Record<string, string> = { ACTIVE: 'Ativo', ON_LEAVE: 'Afastado', TERMINATED: 'Desligado' }
+/** Situação de hoje, que segue as datas do cadastro. */
+export const STATUS: Record<string, string> = { ACTIVE: 'Ativo', ON_LEAVE: 'Afastado', UPCOMING: 'Admissão prevista', TERMINATED: 'Desligado', WITHDRAWN: 'Não admitido' }
+/** O que uma pessoa pode registrar: a admissão prevista resulta da data, não de escolha. */
+export const STATUS_INPUT: Record<string, string> = Object.fromEntries(Object.entries(STATUS).filter(([k]) => k !== 'UPCOMING'))
+export const STATUS_FILTER: Record<string, string> = { PRESENT: 'No quadro', ...STATUS }
+export const statusTone = (status: string) => (status === 'ACTIVE' ? 'ok' : status === 'ON_LEAVE' || status === 'UPCOMING' ? 'warn' : 'off')
 export const CATEGORY: Record<string, string> = {
   PAYROLL: 'Folha de pagamento', TIME: 'Ponto', BENEFITS: 'Benefícios', RECRUITING: 'Recrutamento',
   OCCUPATIONAL_HEALTH: 'Medicina ocupacional', DOCUMENTS: 'Documentos', HR: 'Gestão de pessoas', OTHER: 'Outros',
@@ -15,6 +20,9 @@ const money = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL
 export const formatDateTime = (iso: string) => dateTime.format(new Date(iso))
 /** Datas sem hora não passam por Date, para não mudarem de dia com o fuso. */
 export const formatDate = (iso: string) => iso.split('-').reverse().join('/')
+
+/** O dia de hoje aqui, no formato das datas do cadastro. */
+export const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
 
 export function ago(iso: string) {
   const minutes = Math.round((new Date(iso).getTime() - Date.now()) / 60000)

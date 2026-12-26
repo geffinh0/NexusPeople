@@ -3,15 +3,16 @@ import { useForm } from 'react-hook-form'
 import { Link, useSearchParams } from 'react-router'
 import { api, useApi, useCan, useSave, useSession, useStructure, type Source } from '../api'
 import { BarList, ChartCard, TimeChart } from '../charts'
-import { ago, formatDate, METHOD, plural } from '../format'
+import { ago, formatDate, METHOD, plural, today } from '../format'
 import { Button, Dialog, ErrorNote, Input, Loaded, PageHead, Select, SourceTag } from '../ui'
+import type { Due } from './People'
 import { MyWork } from './Tasks'
 
-interface Counts { active: number; onLeave: number; terminated: number; conflicts: number; incomplete: number }
-interface Movement { first: string; last: string; opening: number; closing: number; hires: number; terminations: number; turnover: number | null }
+interface Counts { active: number; onLeave: number; terminated: number; upcoming: number; conflicts: number; incomplete: number }
+interface Movement { first: string; last: string; opening: number; closing: number; hires: number; terminations: number; turnover: number | null; terminationRate: number | null }
 interface Group extends Omit<Movement, 'first' | 'last'> { id: string | null; name: string | null }
 interface Analytics { total: Movement; months: Movement[]; groups: Record<'UNIT' | 'DEPARTMENT' | 'POSITION', Group[]>; undated: number }
-interface Payroll { total: number; people: number; withoutSalary: number; departments: { id: string | null; name: string | null; people: number; total: number }[] }
+interface Payroll { total: number | null; people: number; withoutSalary: number; departments: { id: string | null; name: string | null; people: number; total: number }[] }
 interface Definition { widgets: string[]; period: string; from?: string; to?: string; department?: string; unit?: string }
 export interface View<D> { id: string; name: string; shared: boolean; mine: boolean; owner: string | null; definition: D }
 
@@ -68,7 +69,7 @@ const WIDGETS: Record<string, Widget> = {
   turnover: {
     title: 'Rotatividade mensal',
     render: ({ analytics: { months, total } }) => (
-      <ChartCard title="Rotatividade mensal" note={<>{total.turnover === null ? 'Sem quadro no período' : `${percent(total.turnover)} no período inteiro`}. <span title="Média entre admissões e desligamentos, dividida pela média entre o quadro no início e no fim do período.">Média de admissões e desligamentos ÷ quadro médio.</span></>}
+      <ChartCard title="Rotatividade mensal" note={<>{total.turnover === null ? 'Sem quadro no período' : `${percent(total.turnover)} no período inteiro`}. <span title="Média entre admissões e desligamentos, dividida pela média entre o quadro no início e no fim do período.">Média de admissões e desligamentos ÷ quadro médio.</span>{total.terminationRate !== null && <> Só desligamentos: {percent(total.terminationRate)}.</>}</>}
         table={{ head: ['Mês', 'Rotatividade'], rows: months.map((m) => [monthLabel(m.first), m.turnover === null ? '—' : percent(m.turnover)]) }}>
         <TimeChart kind="line" whole={false} format={percent} labels={months.map((m) => monthLabel(m.first))} series={[{ label: 'Rotatividade', color: TEAL, values: months.map((m) => m.turnover) }]} />
       </ChartCard>
@@ -88,7 +89,7 @@ const WIDGETS: Record<string, Widget> = {
   byDepartment: { title: 'Quadro por departamento', render: (c) => groupBars(c, 'DEPARTMENT', 'department', 'Quadro por departamento') },
   byUnit: { title: 'Quadro por unidade', render: (c) => groupBars(c, 'UNIT', 'unit', 'Quadro por unidade') },
   byPosition: { title: 'Quadro por cargo', render: (c) => groupBars(c, 'POSITION', 'position', 'Quadro por cargo') },
-  payroll: { title: 'Salários por departamento', allowed: (can) => can('PEOPLE_SENSITIVE'), render: ({ definition }) => <PayrollCard definition={definition} /> },
+  payroll: { title: 'Salários por departamento', allowed: (can) => can('PAYROLL_TOTALS'), render: ({ definition }) => <PayrollCard definition={definition} /> },
   sources: { title: 'De onde vêm os dados', wide: true, allowed: (can) => can('SOURCES_VIEW'), render: () => <Feeds /> },
 }
 
@@ -112,7 +113,7 @@ export function Overview() {
   const remove = useSave(() => api('DELETE', '/views/' + current!.id), 'Painel excluído.', () => { setParams({}); setDraft(null); setEditing(false) })
   const options = (kind: 'UNITS' | 'DEPARTMENTS'): [string, string][] => structure.data?.[kind].map((i) => [i.id, i.name]) ?? []
   const people = (filter: Record<string, string>) => '/pessoas?' + query({ department: definition.department, unit: definition.unit, ...filter })
-  const empty = counts.data && counts.data.active + counts.data.onLeave + counts.data.terminated === 0 && !session?.scoped
+  const empty = counts.data && counts.data.active + counts.data.onLeave + counts.data.terminated + counts.data.upcoming === 0 && !session?.scoped
 
   if (empty) return <><PageHead title="Visão geral" /><Headline definition={DEFAULT} people={people} /><FirstSteps /></>
   const widgets = definition.widgets.filter((w) => WIDGETS[w] && (WIDGETS[w].allowed?.(can) ?? true))
@@ -192,6 +193,7 @@ function Headline({ definition, people }: Scope) {
         <section aria-label="Quadro de pessoal hoje" className="headline">
           <Link to={people({ status: 'ACTIVE' })} className="headline-main"><b>{c.active.toLocaleString('pt-BR')}</b><span>{c.active === 1 ? 'colaborador ativo' : 'colaboradores ativos'}</span></Link>
           <Link to={people({ status: 'ON_LEAVE' })}><b>{c.onLeave.toLocaleString('pt-BR')}</b><span>{c.onLeave === 1 ? 'afastado' : 'afastados'}</span></Link>
+          {c.upcoming > 0 && <Link to={people({ status: 'UPCOMING' })}><b>{c.upcoming.toLocaleString('pt-BR')}</b><span>{c.upcoming === 1 ? 'admissão prevista' : 'admissões previstas'}</span></Link>}
           <Link to={people({ status: 'TERMINATED' })}><b>{c.terminated.toLocaleString('pt-BR')}</b><span>{c.terminated === 1 ? 'desligado' : 'desligados'}</span></Link>
         </section>
       )}
@@ -202,15 +204,24 @@ function Headline({ definition, people }: Scope) {
 function Attention({ definition, people }: Scope) {
   const can = useCan()
   const sources = useApi<Source[]>('/sources', can('SOURCES_VIEW'))
+  const imports = useApi<{ id: string; fileName: string; sourceId: string; status: string; mine: boolean; failed: number; pending: number }[]>('/imports', can('IMPORTS_RUN'))
+  const due = useApi<Due[]>('/people/due?' + query({ days: '30', department: definition.department, unit: definition.unit }))
   const stale = sources.data?.filter((s) => s.active && s.stale) ?? []
+  const late = due.data?.filter((d) => d.date < today()).length ?? 0
+  // Só o arquivo mais recente de cada fonte: o anterior já foi substituído.
+  const latest = imports.data?.filter((r) => r.status === 'DONE').filter((r, i, all) => all.findIndex((x) => x.sourceId === r.sourceId) === i && r.failed + r.pending > 0) ?? []
+  const drafts = imports.data?.filter((r) => r.status === 'DRAFT' && r.mine) ?? []
   return (
     <section>
       <h2>Precisa de atenção</h2>
       <Loaded query={useCounts(definition)}>
-        {(c) => c.conflicts + c.incomplete + stale.length === 0 ? <p className="calm">Nenhuma divergência, cadastro incompleto ou fonte desatualizada.</p> : (
+        {(c) => c.conflicts + c.incomplete + stale.length + latest.length + drafts.length + (due.data?.length ?? 0) === 0 ? <p className="calm">Nenhuma divergência, vencimento próximo, cadastro incompleto ou fonte desatualizada.</p> : (
           <ul className="attention">
             {c.conflicts > 0 && <li><Link to={people({ conflicts: 'true' })}><b>{plural(c.conflicts, 'colaborador com divergência', 'colaboradores com divergência')}</b><span>As fontes informam valores diferentes e falta decidir qual vale.</span></Link></li>}
             {c.incomplete > 0 && <li><Link to={people({ incomplete: 'true' })}><b>{plural(c.incomplete, 'cadastro incompleto', 'cadastros incompletos')}</b><span>Falta CPF, admissão, unidade, departamento ou cargo.</span></Link></li>}
+            {!!due.data?.length && <li><Link to={'/pessoas/vencimentos?' + query({ days: '30', department: definition.department, unit: definition.unit })}><b>{plural(due.data.length, 'vencimento', 'vencimentos')} até daqui a 30 dias</b><span>Experiência, férias, exames e retornos.{late > 0 && ` ${late === 1 ? 'Um já passou' : `${late} já passaram`} da data.`}</span></Link></li>}
+            {drafts.map((r) => <li key={r.id}><Link to={'/integracoes/importacoes/' + r.id}><b>A importação de {r.fileName} não foi concluída</b><span>O arquivo foi enviado, mas nada foi gravado ainda.</span></Link></li>)}
+            {latest.map((r) => <li key={r.id}><Link to={'/integracoes/importacoes/' + r.id}><b>{plural(r.failed + r.pending, 'linha ficou', 'linhas ficaram')} de fora em {r.fileName}</b><span>Veja os motivos e envie o arquivo corrigido.</span></Link></li>)}
             {stale.map((s) => <li key={s.id}><Link to="/integracoes"><b>{s.name} está desatualizada</b><span>Último recebimento {ago(s.lastReceivedAt!)}; o esperado é a cada {plural(s.freshnessDays!, 'dia', 'dias')}.</span></Link></li>)}
           </ul>
         )}
@@ -223,7 +234,7 @@ function PayrollCard({ definition }: { definition: Definition }) {
   return (
     <Loaded query={useApi<Payroll>('/analytics/payroll?' + query({ department: definition.department, unit: definition.unit }))}>
       {(p) => (
-        <ChartCard title="Salários por departamento" note={<>{reais(p.total)} por mês, {plural(p.people, 'pessoa', 'pessoas')}. Soma dos salários-base de quem está no quadro hoje, sem encargos.{p.withoutSalary > 0 && ` ${plural(p.withoutSalary, 'pessoa está', 'pessoas estão')} sem salário informado.`}</>}
+        <ChartCard title="Salários por departamento" note={<>{p.total === null ? 'O total não aparece com menos de 3 pessoas, para não revelar o salário de ninguém.' : <>{reais(p.total)} por mês, {plural(p.people, 'pessoa', 'pessoas')}.</>} Soma dos salários-base de quem está no quadro hoje, sem encargos.{p.withoutSalary > 0 && ` ${plural(p.withoutSalary, 'pessoa está', 'pessoas estão')} sem salário informado.`}</>}
           table={{ head: ['Departamento', 'Pessoas', 'Total'], rows: p.departments.map((d) => [d.name ?? 'Não informado', d.people, reais(d.total)]) }}>
           <BarList format={reais} items={p.departments.map((d) => ({ id: d.id ?? '-', name: d.name ?? 'Não informado', value: d.total, to: d.id ? '/pessoas?department=' + d.id : undefined }))} />
         </ChartCard>

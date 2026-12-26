@@ -64,6 +64,11 @@ class PeopleTimeTest extends IntegrationTest {
         assertThat(total(c, "q=52998224725")).isEqualTo(1);
         assertThat(total(newUser(c, Map.of("roleId", c.role("Consulta"))), "q=52998224725")).as("sem permissão, o CPF não confirma ninguém").isZero();
         assertThat(total(c, "q=maria jose")).isZero();
+        c.person(manual, Map.of("FULL_NAME", "Ana Lima Costa"));
+        c.person(manual, Map.of("FULL_NAME", "Mariana Lima"));
+        c.person(manual, Map.of("FULL_NAME", "Ana Lima"));
+        assertThat(c.get("/api/people?q=ana lima").get("items").toString()).as("o nome exato vem primeiro, mesmo que a ordem alfabética diga outra coisa")
+                .containsSubsequence("\"Ana Lima\"", "Ana Lima Costa", "Mariana Lima");
     }
 
     @Test

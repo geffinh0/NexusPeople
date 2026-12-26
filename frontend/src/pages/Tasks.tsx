@@ -2,26 +2,29 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
-import { api, useApi, useCan, useSave } from '../api'
-import { ago, formatDate, formatDateTime, plural } from '../format'
+import { api, ApiError, useApi, useCan, useSave, useSession } from '../api'
+import { ago, formatDate, formatDateTime, plural, today } from '../format'
 import { Button, CheckList, Dialog, Empty, ErrorNote, Field, Input, Loaded, PageHead, Select, Status } from '../ui'
+import { PersonPicker } from './People'
 
 export interface TaskRow {
   id: string; title: string; status: string; priority: string; dueOn: string | null; overdue: boolean; approval: boolean; decision: string | null; blocked: boolean
   assigneeId: string | null; assignee: string | null; employeeId: string | null; employee: string | null; processId: string | null; process: string | null; step: number | null
-  items: number; itemsDone: number
+  items: number; itemsDone: number; canOpen: boolean
 }
 interface Item { text: string; done: boolean }
 interface Detail {
   task: TaskRow; description: string; recurrence: string; createdBy: string; creator: string; createdAt: string; participants: string[]; items: Item[]
   events: { kind: string; body: string; actor: string; createdAt: string }[]; canEdit: boolean; canWork: boolean; canDecide: boolean
+  process: { template: string | null; startedBy: string; starter: string | null; fields: Record<string, string>; hidden: number; openBefore: string[] } | null
 }
 interface ProcessRow {
-  id: string; name: string; template: string | null; status: string; employeeId: string | null; employee: string | null; starter: string | null; startedAt: string; finishedAt: string | null
+  id: string; name: string; templateId: string | null; template: string | null; status: string; employeeId: string | null; employee: string | null; starter: string | null; startedAt: string; finishedAt: string | null
   steps: number; done: number; nextDue: string | null; overdue: boolean
 }
-interface Step { title: string; description: string; days: number; assigneeId: string | null; approval: boolean }
-interface Template { id: string; name: string; description: string; active: boolean; steps: Step[]; fields: { label: string; required: boolean }[] }
+interface Step { title: string; description: string; days: number; assigneeId: string | null; approval: boolean; anchor: 'START' | 'HIRED_ON' | 'TERMINATED_ON' }
+interface CustomField { label: string; required: boolean; restricted: boolean }
+interface Template { id: string; name: string; description: string; active: boolean; steps: Step[]; fields: CustomField[]; requestAssigneeId: string | null }
 interface User { id: string; name: string }
 
 const STATE: Record<string, string> = { TODO: 'Não iniciada', DOING: 'Em andamento', WAITING: 'Aguardando terceiros', REVIEW: 'Em revisão', DONE: 'Concluída', CANCELLED: 'Cancelada' }
@@ -31,7 +34,6 @@ const PROCESS: Record<string, string> = { OPEN: 'Em andamento', DONE: 'Concluíd
 const EVENT: Record<string, string> = { CREATED: 'criou a tarefa', EDITED: 'alterou a tarefa', APPROVED: 'aprovou', REJECTED: 'recusou' }
 
 const useUsers = () => useApi<User[]>('/tasks/people')
-const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
 const tone = (t: TaskRow) => (t.decision === 'REJECTED' || t.overdue ? 'warn' : t.status === 'DONE' ? 'ok' : t.status === 'DOING' || t.status === 'REVIEW' ? 'ok' : 'off')
 const label = (t: TaskRow) => (t.decision === 'APPROVED' ? 'Aprovada' : t.decision === 'REJECTED' ? 'Recusada' : t.blocked && t.status === 'TODO' ? 'Espera aprovação' : STATE[t.status])
 const Due = ({ t }: { t: Pick<TaskRow, 'dueOn' | 'overdue'> }) => t.dueOn ? <span className={t.overdue ? 'late' : ''}>{formatDate(t.dueOn)}{t.overdue && ' · atrasada'}</span> : <>Sem prazo</>
@@ -74,6 +76,7 @@ export function Tasks() {
         <Select label="Situação" options={[['open', 'Abertas'], ['closed', 'Encerradas'], ['any', 'Todas']]} value={params.get('state') ?? 'open'} onChange={(e) => set('state', e.target.value)} />
         {params.get('scope') === 'all' && <Select label="Responsável" empty="Qualquer pessoa" options={users.data?.map((u) => [u.id, u.name]) ?? []} value={params.get('assignee') ?? ''} onChange={(e) => set('assignee', e.target.value)} />}
         <label className="toggle"><input type="checkbox" checked={params.get('overdue') === 'true'} onChange={(e) => set('overdue', e.target.checked ? 'true' : '')} />Atrasadas</label>
+        {params.get('from') && <Button onClick={() => setParams((p) => { ['from', 'to', 'page'].forEach((k) => p.delete(k)); return p })}>Prazo {params.get('from') === params.get('to') ? formatDate(params.get('from')!) : `de ${formatDate(params.get('from')!)}${params.get('to') ? ` a ${formatDate(params.get('to')!)}` : ''}`} ×</Button>}
       </div>
       <Loaded query={query}>
         {({ items, total }) => total === 0 ? <Empty title="Nenhuma tarefa aqui"><p>Crie uma tarefa ou inicie um processo.</p></Empty> : (
@@ -138,23 +141,43 @@ function TaskView({ d }: { d: Detail }) {
   const users = useUsers()
   const [editing, setEditing] = useState(false)
   const [comment, setComment] = useState('')
-  const status = useSave((s: string) => api('POST', `/tasks/${t.id}/status`, { status: s }))
-  const items = useSave((list: Item[]) => api('PUT', `/tasks/${t.id}/items`, list))
+  const me = useSession().data?.user?.id
+  const [stopping, setStopping] = useState(false)
+  const [marks, setMarks] = useState<Record<number, boolean>>({})
+  const unmark = (index: number) => setMarks(({ [index]: _, ...rest }) => rest)
+  const status = useSave((v: { status: string; stop?: boolean }) => api('POST', `/tasks/${t.id}/status`, v), undefined, () => setStopping(false))
+  const items = useSave(async ({ index, item }: { index: number; item: Item }) => {
+    try { await api('POST', `/tasks/${t.id}/items/${index}`, item) } catch (e) { unmark(index); throw e }
+    return index
+  }, undefined, unmark)
   const decide = useSave((approved: boolean) => api('POST', `/tasks/${t.id}/decision`, { approved, comment }), undefined, () => setComment(''))
   const send = useSave(() => api('POST', `/tasks/${t.id}/comments`, { body: comment }), undefined, () => setComment(''))
   const open = t.status !== 'DONE' && t.status !== 'CANCELLED'
-  const shown = items.isPending ? items.variables : d.items
+  const own = d.process?.startedBy === me
+  const ask = (approved: boolean) => {
+    const pending = d.process?.openBefore ?? []
+    if (!approved && !comment.trim()) return decide.mutate(false) // o servidor explica que falta o motivo
+    if (confirm([approved ? `Aprovar “${t.title}”?` : `Recusar “${t.title}”? O processo será encerrado.`, approved && own && 'Este pedido é seu.', approved && pending.length > 0 && `Ainda em aberto: ${pending.join(', ')}.`, 'A decisão não pode ser desfeita.'].filter(Boolean).join('\n\n'))) decide.mutate(approved)
+  }
   return (
     <>
       <Link className="back" to={t.processId ? '/processos/' + t.processId : '/tarefas'}>← {t.process ?? 'Tarefas'}</Link>
       <PageHead title={t.title} lead={<><Status tone={tone(t)}>{label(t)}</Status> {t.approval && 'Aprovação'}</>}>{d.canEdit && <Button onClick={() => setEditing(true)}>Editar</Button>}</PageHead>
       {t.blocked && open && <p className="note">Esta etapa espera uma aprovação anterior no processo.</p>}
+      {d.canDecide && own && <p className="note note-warn">Você está decidindo um pedido que você mesmo iniciou.</p>}
+      {d.canDecide && d.process && d.process.openBefore.length > 0 && <p className="note note-warn">Etapas anteriores ainda em aberto: {d.process.openBefore.join(', ')}.</p>}
       <div className="split">
         <div>
+          {d.process && (Object.keys(d.process.fields).length > 0 || d.process.hidden > 0) && (
+            <section className="panel">
+              <h2>{d.process.template ?? t.process}</h2>
+              <Fields values={d.process.fields} hidden={d.process.hidden} />
+            </section>
+          )}
           {(d.description || d.items.length > 0) && (
             <section className="panel">
               {d.description && <p className="prose">{d.description}</p>}
-              {d.items.length > 0 && <><h2>Subtarefas</h2><ul>{shown.map((i, n) => <li key={n}><label className="toggle"><input type="checkbox" checked={i.done} disabled={!d.canWork || !open} onChange={(e) => items.mutate(shown.map((x, m) => (m === n ? { ...x, done: e.target.checked } : x)))} />{i.text}</label></li>)}</ul></>}
+              {d.items.length > 0 && <><h2>Subtarefas</h2><ul>{d.items.map((i, n) => <li key={n}><label className="toggle"><input type="checkbox" checked={marks[n] ?? i.done} disabled={!d.canWork || !open} onChange={(e) => { setMarks({ ...marks, [n]: e.target.checked }); items.mutate({ index: n, item: { text: i.text, done: e.target.checked } }) }} />{i.text}</label></li>)}</ul></>}
               <ErrorNote error={items.error} />
             </section>
           )}
@@ -172,27 +195,43 @@ function TaskView({ d }: { d: Detail }) {
             <Field label={d.canDecide ? 'Comentário da decisão' : 'Comentário'} hint={d.canDecide ? 'Obrigatório para recusar.' : undefined}>{(ids) => <textarea rows={3} maxLength={2000} value={comment} onChange={(e) => setComment(e.target.value)} {...ids} />}</Field>
             <ErrorNote error={decide.error ?? send.error} />
             <div className="form-actions">
-              {d.canDecide && <><Button kind="primary" busy={decide.isPending} onClick={() => decide.mutate(true)}>Aprovar</Button><Button kind="danger" busy={decide.isPending} onClick={() => decide.mutate(false)}>Recusar</Button></>}
+              {d.canDecide && <><Button kind="primary" busy={decide.isPending} onClick={() => ask(true)}>Aprovar</Button><Button kind="danger" busy={decide.isPending} onClick={() => ask(false)}>Recusar</Button></>}
               <Button disabled={!comment.trim()} busy={send.isPending} onClick={() => send.mutate(undefined)}>Comentar</Button>
             </div>
           </section>
         </div>
         <section className="panel">
-          {d.canWork && <Select label="Situação" value={t.status} disabled={status.isPending} options={Object.entries(STATE).filter(([s]) => !(t.approval && s === 'DONE'))} onChange={(e) => status.mutate(e.target.value)} />}
+          {d.canWork && <Select label="Situação" value={t.status} disabled={status.isPending} options={Object.entries(STATE).filter(([s]) => !(t.approval && (s === 'DONE' || (s === 'CANCELLED' && t.processId))))} onChange={(e) => e.target.value === 'CANCELLED' && d.recurrence !== 'NONE' ? setStopping(true) : status.mutate({ status: e.target.value })} />}
           <ErrorNote error={status.error} />
           <dl className="sheet">
             <dt>Responsável</dt><dd>{t.assignee ?? 'Ninguém'}</dd><dt>Prazo</dt><dd><Due t={t} /></dd><dt>Prioridade</dt><dd>{PRIORITY[t.priority]}</dd>
             {d.recurrence !== 'NONE' && <><dt>Repetição</dt><dd>{RECURRENCE[d.recurrence]}</dd></>}
             {t.employeeId && <><dt>Colaborador</dt><dd><Link to={'/pessoas/' + t.employeeId}>{t.employee}</Link></dd></>}
+            {d.process?.starter && <><dt>Pedido por</dt><dd>{d.process.starter}</dd></>}
             {d.participants.length > 0 && <><dt>Participantes</dt><dd>{d.participants.map((p) => users.data?.find((u) => u.id === p)?.name).filter(Boolean).join(', ')}</dd></>}
             <dt>Criada por</dt><dd>{d.creator}, {ago(d.createdAt)}</dd>
           </dl>
         </section>
       </div>
+      {stopping && (
+        <Dialog title="Cancelar tarefa que se repete" onClose={() => setStopping(false)}>
+          <p>Cancelando só esta vez, a próxima é criada normalmente.</p>
+          <ErrorNote error={status.error} />
+          <div className="form-actions"><Button kind="primary" busy={status.isPending} onClick={() => status.mutate({ status: 'CANCELLED' })}>Só esta vez</Button>
+            <Button kind="danger" busy={status.isPending} onClick={() => status.mutate({ status: 'CANCELLED', stop: true })}>Encerrar a repetição</Button></div>
+        </Dialog>
+      )}
       {editing && <TaskForm detail={d} onClose={() => setEditing(false)} onSaved={() => setEditing(false)} />}
     </>
   )
 }
+
+const Fields = ({ values, hidden }: { values: Record<string, string>; hidden: number }) => (
+  <>
+    <dl className="sheet">{Object.entries(values).map(([k, v]) => <div key={k}><dt>{k}</dt><dd className="prose">{v}</dd></div>)}</dl>
+    {hidden > 0 && <p className="muted">{hidden === 1 ? 'Um campo só aparece' : `${hidden} campos só aparecem`} para quem pediu, aprova ou gerencia o processo.</p>}
+  </>
+)
 
 export function Calendar() {
   const can = useCan()
@@ -219,7 +258,7 @@ export function Calendar() {
                 <li key={d} style={d === 1 ? { gridColumnStart: blank + 1 } : undefined} className={(key(d) === today() ? 'today' : '') + (list.length ? '' : ' free')}>
                   <time dateTime={key(d)}>{d}</time>
                   {list.slice(0, 4).map((t) => <Link key={t.id} to={'/tarefas/' + t.id} className={t.status === 'DONE' ? 'done' : t.overdue ? 'late' : ''} title={`${t.title}${t.assignee ? ', ' + t.assignee : ''}`}>{t.title}</Link>)}
-                  {list.length > 4 && <small>Mais {list.length - 4}</small>}
+                  {list.length > 4 && <Link className="more-link" to={`/tarefas?state=any&scope=${all ? 'all' : 'mine'}&from=${key(d)}&to=${key(d)}`}>Mais {list.length - 4}</Link>}
                 </li>
               )
             })}
@@ -269,71 +308,150 @@ export function Processes() {
   )
 }
 
-export function StartProcess({ employee, onClose, onStarted }: { employee?: { id: string; name: string }; onClose: () => void; onStarted: (id: string) => void }) {
+interface StartValues { templateId: string; name: string; assigneeId: string; startOn: string; fields: Record<string, string> }
+/** @param again um processo encerrado que será refeito, com o que já tinha sido informado */
+export function StartProcess({ employee, again, onClose, onStarted }: { employee?: { id: string; name: string }; again?: { templateId: string; fields: Record<string, string> }; onClose: () => void; onStarted: (id: string) => void }) {
   const can = useCan()
   const templates = useApi<Template[]>('/process-templates')
-  const users = useUsers()
-  const [search, setSearch] = useState('')
-  const [person, setPerson] = useState(employee)
-  const found = useApi<{ items: { id: string; fullName: string }[] }>('/people?q=' + encodeURIComponent(search), can('PEOPLE_VIEW') && search.length > 1 && !person)
-  const form = useForm<{ templateId: string; name: string; assigneeId: string; startOn: string; fields: string[] }>({ defaultValues: { startOn: today(), assigneeId: '', fields: [] } })
-  const template = templates.data?.find((t) => t.id === form.watch('templateId'))
-  const start = useSave((v: { templateId: string; name: string; assigneeId: string; startOn: string; fields: string[] }) => api<{ id: string }>('POST', '/processes', {
-    ...v, name: v.name || (template && person ? `${template.name}: ${person.name}` : ''), assigneeId: v.assigneeId || null, employeeId: person?.id ?? null,
-    fields: Object.fromEntries(template!.fields.map((f, i) => [f.label, v.fields[i] ?? ''])),
-  }), 'Processo iniciado.', ({ id }) => onStarted(id))
   return (
-    <Dialog title="Iniciar processo" onClose={onClose}>
-      <Loaded query={templates}>
-        {(list) => (
-          <form onSubmit={form.handleSubmit((v) => start.mutate(v))}>
-            <Select label="Modelo" required empty="Escolha…" options={list.filter((t) => t.active).map((t) => [t.id, t.name])} {...form.register('templateId')} />
-            {person ? <p className="note">Sobre {person.name}{!employee && <> <Button kind="quiet" onClick={() => setPerson(undefined)}>Trocar</Button></>}</p> : can('PEOPLE_VIEW') && (
-              <div><Input label="Colaborador" type="search" placeholder="Busque pelo nome ou matrícula" hint="Opcional." value={search} onChange={(e) => setSearch(e.target.value)} />
-                {search.length > 1 && found.data && <ul className="choices">{found.data.items.slice(0, 5).map((p) => <li key={p.id}><Button kind="quiet" onClick={() => setPerson({ id: p.id, name: p.fullName })}>{p.fullName}</Button></li>)}{found.data.items.length === 0 && <li>Ninguém encontrado.</li>}</ul>}</div>
-            )}
-            {template?.fields.map((f, i) => <Input key={f.label} label={f.label} required={f.required} maxLength={1000} {...form.register(`fields.${i}`)} />)}
-            <div className="grid">
-              <Input label="Início" type="date" required {...form.register('startOn')} />
-              <Select label="Responsável padrão" empty="Eu" options={users.data?.map((u) => [u.id, u.name]) ?? []} hint="Para as etapas sem responsável no modelo." {...form.register('assigneeId')} />
-            </div>
-            <Input label="Nome do processo" maxLength={200} placeholder={template ? template.name + (person ? ': ' + person.name : '') : ''} hint="Opcional." {...form.register('name')} />
-            {template && <p className="muted">{plural(template.steps.length, 'etapa', 'etapas')}: {template.steps.map((s) => s.title).join(', ')}.</p>}
-            <ErrorNote error={start.error} />
-            <div className="form-actions"><Button type="submit" kind="primary" busy={start.isPending}>Iniciar</Button><Button onClick={onClose}>Cancelar</Button></div>
-          </form>
+    <Dialog title={again ? 'Refazer processo' : 'Iniciar processo'} onClose={onClose}>
+      <Loaded query={templates}>{(list) => <StartForm {...{ list, employee, again, onClose, onStarted }} picks={can('PEOPLE_VIEW')} />}</Loaded>
+    </Dialog>
+  )
+}
+
+function StartForm({ list, employee, again, picks, onClose, onStarted }: { list: Template[]; employee?: { id: string; name: string }; again?: { templateId: string; fields: Record<string, string> }; picks: boolean; onClose: () => void; onStarted: (id: string) => void }) {
+  const users = useUsers()
+  const [person, setPerson] = useState(employee)
+  const [v, setV] = useState<StartValues>({ templateId: again?.templateId ?? '', name: '', assigneeId: '', startOn: today(), fields: again?.fields ?? {} })
+  const template = list.find((t) => t.id === v.templateId && t.active)
+  // O nome do colaborador não entra no nome do processo: quem não pode vê-lo em Pessoas também lê os nomes dos processos.
+  const start = useSave((repeat: boolean) => api<{ id: string }>('POST', '/processes', { ...v, assigneeId: v.assigneeId || null, employeeId: person?.id ?? null, repeat }), 'Processo iniciado.', ({ id }) => onStarted(id))
+  return (
+    <form onSubmit={(e) => { e.preventDefault(); start.mutate(false) }}>
+      <Select label="Modelo" required empty="Escolha…" options={list.filter((t) => t.active).map((t) => [t.id, t.name])} value={template ? v.templateId : ''} onChange={(e) => setV({ ...v, templateId: e.target.value })} />
+      {(picks || person) && <PersonPicker hint="Opcional. Dá para ligar depois, quando a pessoa ainda não está no cadastro." value={person} onChange={setPerson} />}
+      {template && <FieldInputs fields={template.fields} values={v.fields} onChange={(fields) => setV({ ...v, fields })} />}
+      <div className="grid">
+        <Input label="Início" type="date" required value={v.startOn} onChange={(e) => setV({ ...v, startOn: e.target.value })} />
+        <Select label="Responsável padrão" empty="Eu" options={users.data?.map((u) => [u.id, u.name]) ?? []} hint="Para as etapas sem responsável no modelo." value={v.assigneeId} onChange={(e) => setV({ ...v, assigneeId: e.target.value })} />
+      </div>
+      <Input label="Nome do processo" maxLength={200} placeholder={template?.name} hint="Opcional. Não escreva o nome do colaborador: ele já aparece para quem pode vê-lo." value={v.name} onChange={(e) => setV({ ...v, name: e.target.value })} />
+      {template && <p className="muted">{plural(template.steps.length, 'etapa', 'etapas')}: {template.steps.map((s) => s.title).join(', ')}.</p>}
+      <ErrorNote error={start.error} />
+      <div className="form-actions"><Button type="submit" kind="primary" busy={start.isPending}>Iniciar</Button>
+        {start.error instanceof ApiError && start.error.status === 409 && <Button onClick={() => start.mutate(true)}>Iniciar outro mesmo assim</Button>}
+        <Button onClick={onClose}>Cancelar</Button></div>
+    </form>
+  )
+}
+
+function FieldInputs({ fields, values, onChange }: { fields: CustomField[]; values: Record<string, string>; onChange: (v: Record<string, string>) => void }) {
+  return <>{fields.map((f) => <Input key={f.label} label={f.label} required={f.required} maxLength={1000} hint={f.restricted ? 'Só quem aprova ou gerencia o processo vê este campo.' : undefined} value={values[f.label] ?? ''} onChange={(e) => onChange({ ...values, [f.label]: e.target.value })} />)}</>
+}
+
+/** Pedidos ao RH: qualquer pessoa com acesso a tarefas pede e acompanha. */
+export function Requests() {
+  const [asking, setAsking] = useState<Requestable | null>(null)
+  const open = useApi<ProcessRow[]>('/processes?mine=true'), closed = useApi<ProcessRow[]>('/processes?mine=true&closed=true')
+  return (
+    <>
+      <PageHead title="Pedidos ao RH" lead="Escolha o assunto, preencha e acompanhe por aqui." />
+      <Loaded query={useApi<Requestable[]>('/requests')}>
+        {(list) => list.length === 0 ? <Empty title="Nenhum assunto aceita pedidos ainda"><p>Quem gerencia os processos define, em Modelos de processo, quais aceitam pedidos.</p></Empty> : (
+          <div className="roles">{list.map((t) => <article key={t.id} className="panel"><header><h2>{t.name}</h2></header><p className="muted">{t.description}</p><div><Button kind="primary" aria-label={`Pedir: ${t.name}`} onClick={() => setAsking(t)}>Pedir</Button></div></article>)}</div>
         )}
       </Loaded>
+      <section><h2>O que eu iniciei</h2>
+        <Loaded query={open}>{(a) => <Loaded query={closed}>{(b) => a.length + b.length === 0 ? <p className="calm">Nada ainda.</p> : <ProcessList items={[...a, ...b]} />}</Loaded>}</Loaded>
+      </section>
+      {asking && <RequestForm template={asking} onClose={() => setAsking(null)} />}
+    </>
+  )
+}
+interface Requestable { id: string; name: string; description: string; fields: CustomField[] }
+
+function RequestForm({ template, onClose }: { template: Requestable; onClose: () => void }) {
+  const can = useCan()
+  const [person, setPerson] = useState<{ id: string; name: string }>()
+  const [fields, setFields] = useState<Record<string, string>>({})
+  const send = useSave(() => api('POST', '/requests', { templateId: template.id, employeeId: person?.id ?? null, fields }), 'Pedido enviado.', onClose)
+  return (
+    <Dialog title={template.name} onClose={onClose}>
+      <form onSubmit={(e) => { e.preventDefault(); send.mutate(undefined) }}>
+        {can('PEOPLE_VIEW') && <PersonPicker label="Sobre qual colaborador" hint="Deixe vazio se não for sobre alguém." value={person} onChange={setPerson} />}
+        <FieldInputs fields={template.fields} values={fields} onChange={setFields} />
+        <ErrorNote error={send.error} />
+        <div className="form-actions"><Button type="submit" kind="primary" busy={send.isPending}>Enviar pedido</Button><Button onClick={onClose}>Cancelar</Button></div>
+      </form>
     </Dialog>
+  )
+}
+
+export function Workload() {
+  return (
+    <>
+      <PageHead title="Carga da equipe" lead="Tarefas em aberto de cada pessoa." />
+      <Loaded query={useApi<{ id: string; name: string; open: number; overdue: number; week: number }[]>('/tasks/workload')}>
+        {(list) => list.length === 0 ? <Empty title="Ninguém tem tarefas em aberto" /> : (
+          <div className="table-wrap narrow"><table>
+            <thead><tr><th>Pessoa</th><th>Em aberto</th><th>Atrasadas</th><th>Vencem em 7 dias</th></tr></thead>
+            <tbody>{list.map((p) => <tr key={p.id}><td><Link to={'/tarefas?scope=all&assignee=' + p.id}><b>{p.name}</b></Link></td><td>{p.open}</td><td>{p.overdue > 0 ? <Link className="late" to={`/tarefas?scope=all&overdue=true&assignee=${p.id}`}>{p.overdue}</Link> : 0}</td><td>{p.week}</td></tr>)}</tbody>
+          </table></div>
+        )}
+      </Loaded>
+    </>
   )
 }
 
 export function ProcessPage() {
   const { id } = useParams()
   const can = useCan()
+  const navigate = useNavigate()
+  const [again, setAgain] = useState(false)
+  const [linking, setLinking] = useState(false)
+  const [person, setPerson] = useState<{ id: string; name: string }>()
   const cancel = useSave(() => api('POST', `/processes/${id}/cancel`), 'Processo cancelado.')
+  const link = useSave(() => api('PUT', `/processes/${id}/employee`, { employeeId: person!.id }), 'Processo ligado ao colaborador.', () => setLinking(false))
   return (
-    <Loaded query={useApi<{ process: ProcessRow; fields: Record<string, string>; steps: TaskRow[] }>('/processes/' + id)}>
-      {({ process: p, fields, steps }) => (
+    <Loaded query={useApi<{ process: ProcessRow; fields: Record<string, string>; hidden: number; steps: TaskRow[] }>('/processes/' + id)}>
+      {({ process: p, fields, hidden, steps }) => (
         <>
           <Link className="back" to="/processos">← Processos</Link>
           <PageHead title={p.name} lead={<><Status tone={p.status === 'OPEN' || p.status === 'DONE' ? 'ok' : 'off'}>{PROCESS[p.status]}</Status> <Progress p={p} /></>}>
+            {can('TASKS_MANAGE') && !p.employeeId && can('PEOPLE_VIEW') && <Button onClick={() => setLinking(true)}>Ligar a um colaborador</Button>}
+            {can('TASKS_MANAGE') && p.templateId && (p.status === 'REJECTED' || p.status === 'CANCELLED') && <Button onClick={() => setAgain(true)}>Refazer</Button>}
             {can('TASKS_MANAGE') && p.status === 'OPEN' && <Button kind="danger" busy={cancel.isPending} onClick={() => confirm('Cancelar o processo e as etapas em aberto?') && cancel.mutate(undefined)}>Cancelar processo</Button>}
           </PageHead>
           <ErrorNote error={cancel.error} />
+          {p.status === 'REJECTED' && p.employeeId && can('PEOPLE_EDIT') && /admiss/i.test(p.template ?? p.name) && <p className="note">Se a pessoa já está no cadastro e não virá mais, informe a situação <Link to={'/pessoas/' + p.employeeId}>Não admitido</Link>. Ela sai das contagens.</p>}
           <dl className="sheet wide">
             {p.employeeId && <><dt>Colaborador</dt><dd><Link to={'/pessoas/' + p.employeeId}>{p.employee}</Link></dd></>}
             <dt>Iniciado</dt><dd>{formatDateTime(p.startedAt)}{p.starter && ` por ${p.starter}`}</dd>{p.finishedAt && <><dt>Encerrado</dt><dd>{formatDateTime(p.finishedAt)}</dd></>}
             {Object.entries(fields).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}
           </dl>
+          {hidden > 0 && <Fields values={{}} hidden={hidden} />}
           <section>
             <h2>Etapas</h2>
             <ol className="steps">
               {steps.map((t) => (
-                <li key={t.id} className={t.status === 'DONE' && t.decision !== 'REJECTED' ? 'done' : ''}><Link to={'/tarefas/' + t.id}><b>{t.title}</b> <Status tone={tone(t)}>{label(t)}</Status><span>{t.assignee ?? 'Ninguém'} · <Due t={t} />{t.approval && ' · aprovação'}</span></Link></li>
+                <li key={t.id} className={t.status === 'DONE' && t.decision !== 'REJECTED' ? 'done' : ''}>{(() => {
+                  const content = <><b>{t.title}</b> <Status tone={tone(t)}>{label(t)}</Status><span>{t.assignee ?? 'Ninguém'} · <Due t={t} />{t.approval && ' · aprovação'}</span></>
+                  return t.canOpen ? <Link to={'/tarefas/' + t.id}>{content}</Link> : <div>{content}</div>
+                })()}</li>
               ))}
             </ol>
           </section>
+          {again && <StartProcess employee={p.employeeId ? { id: p.employeeId, name: p.employee! } : undefined} again={{ templateId: p.templateId!, fields }} onClose={() => setAgain(false)} onStarted={(next) => { setAgain(false); navigate('/processos/' + next) }} />}
+          {linking && (
+            <Dialog title="Ligar a um colaborador" onClose={() => setLinking(false)}>
+              <form onSubmit={(e) => { e.preventDefault(); link.mutate(undefined) }}>
+                <PersonPicker value={person} onChange={setPerson} />
+                <ErrorNote error={link.error} />
+                <div className="form-actions"><Button type="submit" kind="primary" disabled={!person} busy={link.isPending}>Ligar</Button><Button onClick={() => setLinking(false)}>Cancelar</Button></div>
+              </form>
+            </Dialog>
+          )}
         </>
       )}
     </Loaded>
@@ -350,7 +468,7 @@ export function Templates() {
           <div className="roles">
             {list.map((t) => (
               <article key={t.id} className="panel">
-                <header><h2>{t.name}</h2>{!t.active && <Status tone="off">Inativo</Status>}</header>
+                <header><h2>{t.name}</h2>{!t.active ? <Status tone="off">Inativo</Status> : t.requestAssigneeId && <Status tone="ok">Aceita pedidos</Status>}</header>
                 <p className="muted">{t.description}</p>
                 <details><summary>{plural(t.steps.length, 'etapa', 'etapas')}</summary><ol>{t.steps.map((s, i) => <li key={i}>{i + 1}. {s.title}{s.approval && ' (aprovação)'}</li>)}</ol></details>
                 <div><Button onClick={() => setEditing(t)}>Editar</Button></div>
@@ -364,9 +482,14 @@ export function Templates() {
   )
 }
 
+const NEW_STEP: Step = { title: '', description: '', days: 0, assigneeId: null, approval: false, anchor: 'START' }
+const ANCHOR: [string, string][] = [['START:1', 'depois do início'], ['HIRED_ON:1', 'depois da admissão'], ['HIRED_ON:-1', 'antes da admissão'], ['TERMINATED_ON:1', 'depois do desligamento'], ['TERMINATED_ON:-1', 'antes do desligamento']]
+/** Zero negativo guarda a escolha de "antes" enquanto a pessoa ainda digita o número. */
+const sign = (days: number) => (days < 0 || Object.is(days, -0) ? -1 : 1)
+
 function TemplateForm({ template, onClose }: { template?: Template; onClose: () => void }) {
   const users = useUsers()
-  const [t, setT] = useState<Omit<Template, 'id'>>(() => { if (template) { const { id: _, ...rest } = template; return rest } return { name: '', description: '', active: true, steps: [{ title: '', description: '', days: 0, assigneeId: null, approval: false }], fields: [] } })
+  const [t, setT] = useState<Omit<Template, 'id'>>(() => { if (template) { const { id: _, ...rest } = template; return rest } return { name: '', description: '', active: true, steps: [NEW_STEP], fields: [], requestAssigneeId: null } })
   const save = useSave(() => template ? api('PUT', '/process-templates/' + template.id, t) : api('POST', '/process-templates', t), 'Modelo salvo.', onClose)
   const step = (i: number, part: Partial<Step>) => setT({ ...t, steps: t.steps.map((s, j) => (i === j ? { ...s, ...part } : s)) })
   const move = (i: number, j: number) => { const steps = [...t.steps]; [steps[i], steps[j]] = [steps[j]!, steps[i]!]; setT({ ...t, steps }) }
@@ -381,9 +504,11 @@ function TemplateForm({ template, onClose }: { template?: Template; onClose: () 
             <li key={i}>
               <Input label={`Etapa ${i + 1}`} required maxLength={200} value={s.title} onChange={(e) => step(i, { title: e.target.value })} />
               <div className="grid">
-                <Input label="Prazo, em dias do início" type="number" min={0} max={3650} required value={s.days} onChange={(e) => step(i, { days: Number(e.target.value) })} />
+                <Input label="Prazo, em dias" type="number" min={0} max={365} required value={Math.abs(s.days)} onChange={(e) => step(i, { days: sign(s.days) * Number(e.target.value) })} />
+                <Select label="Contados" options={ANCHOR} value={`${s.anchor}:${sign(s.days)}`} onChange={(e) => { const [anchor, side] = e.target.value.split(':'); step(i, { anchor: anchor as Step['anchor'], days: Math.abs(s.days) * Number(side) }) }} />
                 <Select label="Responsável" empty="Definir ao iniciar" options={users.data?.map((u) => [u.id, u.name]) ?? []} value={s.assigneeId ?? ''} onChange={(e) => step(i, { assigneeId: e.target.value || null })} />
               </div>
+              <Input label="Instruções" maxLength={5000} value={s.description} onChange={(e) => step(i, { description: e.target.value })} />
               <div className="actions">
                 <label className="toggle"><input type="checkbox" checked={s.approval} onChange={(e) => step(i, { approval: e.target.checked })} />É uma aprovação</label>
                 <Button kind="quiet" aria-label={`Subir etapa ${i + 1}`} disabled={i === 0} onClick={() => move(i, i - 1)}>↑</Button>
@@ -393,16 +518,19 @@ function TemplateForm({ template, onClose }: { template?: Template; onClose: () 
             </li>
           ))}
         </ol>
-        <Button onClick={() => setT({ ...t, steps: [...t.steps, { title: '', description: '', days: t.steps[t.steps.length - 1]?.days ?? 0, assigneeId: null, approval: false }] })}>Adicionar etapa</Button>
+        <Button onClick={() => setT({ ...t, steps: [...t.steps, { ...NEW_STEP, days: t.steps.at(-1)?.days ?? 0, anchor: t.steps.at(-1)?.anchor ?? 'START' }] })}>Adicionar etapa</Button>
+        <p className="field-hint">Prazos que caem em fim de semana ou feriado nacional passam para o dia útil. Sem a data no cadastro, a contagem é a partir do início.</p>
         <h3>Campos preenchidos ao iniciar</h3>
         <ul className="step-editor">
           {t.fields.map((f, i) => (
             <li key={i}><Input label={`Campo ${i + 1}`} required maxLength={100} value={f.label} onChange={(e) => setT({ ...t, fields: t.fields.map((x, j) => (i === j ? { ...x, label: e.target.value } : x)) })} />
               <div className="actions"><label className="toggle"><input type="checkbox" checked={f.required} onChange={(e) => setT({ ...t, fields: t.fields.map((x, j) => (i === j ? { ...x, required: e.target.checked } : x)) })} />Obrigatório</label>
+                <label className="toggle"><input type="checkbox" checked={f.restricted} onChange={(e) => setT({ ...t, fields: t.fields.map((x, j) => (i === j ? { ...x, restricted: e.target.checked } : x)) })} />Só para quem pede, aprova ou gerencia</label>
                 <Button kind="quiet" onClick={() => setT({ ...t, fields: t.fields.filter((_, j) => j !== i) })}>Remover</Button></div></li>
           ))}
         </ul>
-        <Button onClick={() => setT({ ...t, fields: [...t.fields, { label: '', required: false }] })}>Adicionar campo</Button>
+        <Button onClick={() => setT({ ...t, fields: [...t.fields, { label: '', required: false, restricted: false }] })}>Adicionar campo</Button>
+        <Select label="Quem recebe os pedidos" empty="Não aceita pedidos" options={users.data?.map((u) => [u.id, u.name]) ?? []} hint="Com alguém escolhido, qualquer pessoa com acesso a tarefas pode pedir este processo." value={t.requestAssigneeId ?? ''} onChange={(e) => setT({ ...t, requestAssigneeId: e.target.value || null })} />
         <label className="toggle"><input type="checkbox" checked={t.active} onChange={(e) => setT({ ...t, active: e.target.checked })} />Disponível para iniciar processos</label>
         <ErrorNote error={save.error} />
         <div className="form-actions"><Button type="submit" kind="primary" busy={save.isPending}>Salvar modelo</Button><Button onClick={onClose}>Cancelar</Button></div>
@@ -453,7 +581,7 @@ export function MyWork() {
   )
 }
 
-export interface Inbox { items: { id: number; text: string; link: string; createdAt: string; read: boolean }[]; unread: number }
+export interface Inbox { items: { id: number; text: string; employee: string | null; link: string; createdAt: string; read: boolean }[]; unread: number }
 export const useInbox = (enabled: boolean) => useQuery({ queryKey: ['/notifications'], queryFn: () => api<Inbox>('GET', '/notifications'), enabled, refetchInterval: 60_000 })
 
 export function NotificationsPage() {
@@ -465,7 +593,7 @@ export function NotificationsPage() {
         <>
           <PageHead title="Avisos">{unread > 0 && <Button busy={read.isPending} onClick={() => read.mutate(items[0]!.id)}>Marcar como lidos</Button>}</PageHead>
           {items.length === 0 ? <Empty title="Nenhum aviso"><p>Tarefas novas, prazos, aprovações e comentários aparecem aqui.</p></Empty> : (
-            <ul className="attention notices">{items.map((n) => <li key={n.id} className={n.read ? 'read' : ''}><Link to={n.link}><b>{n.text}</b><span>{ago(n.createdAt)}{!n.read && ' · não lido'}</span></Link></li>)}</ul>
+            <ul className="attention notices">{items.map((n) => <li key={n.id} className={n.read ? 'read' : ''}><Link to={n.link}><b>{n.text}</b><span>{n.employee && `${n.employee} · `}{ago(n.createdAt)}{!n.read && ' · não lido'}</span></Link></li>)}</ul>
           )}
         </>
       )}
