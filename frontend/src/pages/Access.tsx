@@ -2,8 +2,8 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState, type ReactNode } from 'react'
 import { useForm } from 'react-hook-form'
 import { Link, useNavigate } from 'react-router'
-import { api, useSave, useSession } from '../api'
-import { Button, ErrorNote, Input, Logo, PageHead } from '../ui'
+import { api, useApi, useSave, useSession } from '../api'
+import { Button, ErrorNote, Input, Logo, PageHead, Select } from '../ui'
 
 const Gate = ({ children }: { children: ReactNode }) => (
   <div className="gate">
@@ -86,6 +86,21 @@ export function Account() {
         <ErrorNote error={save.error} />
         <Button type="submit" kind="primary" busy={save.isPending}>Alterar senha</Button>
       </form>
+      {data?.tenantId && <EmailNotices />}
     </>
+  )
+}
+
+function EmailNotices() {
+  const query = useApi<{ available: boolean; mode: string }>('/notifications/email')
+  const save = useSave((mode: string) => api('PUT', '/notifications/email', { mode }), 'Preferência salva.')
+  if (!query.data?.available) return null
+  return (
+    <section className="panel narrow setting">
+      <h2>Avisos por e-mail</h2>
+      <Select label="Quando enviar" options={[['DAILY', 'Um resumo por dia'], ['NOW', 'A cada aviso'], ['OFF', 'Não enviar']]} value={query.data.mode} disabled={save.isPending} onChange={(e) => save.mutate(e.target.value)}
+        hint="Só vai o que você ainda não leu aqui. O e-mail não traz nome de colaborador." />
+      <ErrorNote error={save.error} />
+    </section>
   )
 }

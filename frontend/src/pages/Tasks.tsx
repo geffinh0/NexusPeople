@@ -2,9 +2,10 @@ import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
-import { api, ApiError, useApi, useCan, useSave, useSession } from '../api'
+import { api, ApiError, useApi, useCan, useSave } from '../api'
 import { ago, formatDate, formatDateTime, plural, today } from '../format'
 import { Button, CheckList, Dialog, Empty, ErrorNote, Field, Input, Loaded, PageHead, Select, Status } from '../ui'
+import { DocumentsPanel, useCategories } from './Documents'
 import { PersonPicker } from './People'
 
 export interface TaskRow {
@@ -15,7 +16,7 @@ export interface TaskRow {
 interface Item { text: string; done: boolean }
 interface Detail {
   task: TaskRow; description: string; recurrence: string; createdBy: string; creator: string; createdAt: string; participants: string[]; items: Item[]
-  events: { kind: string; body: string; actor: string; createdAt: string }[]; canEdit: boolean; canWork: boolean; canDecide: boolean
+  events: { kind: string; body: string; actor: string; createdAt: string }[]; canEdit: boolean; canWork: boolean; canDecide: boolean; ownRequest: boolean
   process: { template: string | null; startedBy: string; starter: string | null; fields: Record<string, string>; hidden: number; openBefore: string[] } | null
 }
 interface ProcessRow {
@@ -24,7 +25,7 @@ interface ProcessRow {
 }
 interface Step { title: string; description: string; days: number; assigneeId: string | null; approval: boolean; anchor: 'START' | 'HIRED_ON' | 'TERMINATED_ON' }
 interface CustomField { label: string; required: boolean; restricted: boolean }
-interface Template { id: string; name: string; description: string; active: boolean; steps: Step[]; fields: CustomField[]; requestAssigneeId: string | null }
+interface Template { id: string; name: string; description: string; active: boolean; steps: Step[]; fields: CustomField[]; requestAssigneeId: string | null; requiredDocuments: string[] }
 interface User { id: string; name: string }
 
 const STATE: Record<string, string> = { TODO: 'Não iniciada', DOING: 'Em andamento', WAITING: 'Aguardando terceiros', REVIEW: 'Em revisão', DONE: 'Concluída', CANCELLED: 'Cancelada' }
@@ -141,7 +142,6 @@ function TaskView({ d }: { d: Detail }) {
   const users = useUsers()
   const [editing, setEditing] = useState(false)
   const [comment, setComment] = useState('')
-  const me = useSession().data?.user?.id
   const [stopping, setStopping] = useState(false)
   const [marks, setMarks] = useState<Record<number, boolean>>({})
   const unmark = (index: number) => setMarks(({ [index]: _, ...rest }) => rest)
@@ -153,18 +153,17 @@ function TaskView({ d }: { d: Detail }) {
   const decide = useSave((approved: boolean) => api('POST', `/tasks/${t.id}/decision`, { approved, comment }), undefined, () => setComment(''))
   const send = useSave(() => api('POST', `/tasks/${t.id}/comments`, { body: comment }), undefined, () => setComment(''))
   const open = t.status !== 'DONE' && t.status !== 'CANCELLED'
-  const own = d.process?.startedBy === me
   const ask = (approved: boolean) => {
     const pending = d.process?.openBefore ?? []
     if (!approved && !comment.trim()) return decide.mutate(false) // o servidor explica que falta o motivo
-    if (confirm([approved ? `Aprovar “${t.title}”?` : `Recusar “${t.title}”? O processo será encerrado.`, approved && own && 'Este pedido é seu.', approved && pending.length > 0 && `Ainda em aberto: ${pending.join(', ')}.`, 'A decisão não pode ser desfeita.'].filter(Boolean).join('\n\n'))) decide.mutate(approved)
+    if (confirm([approved ? `Aprovar “${t.title}”?` : `Recusar “${t.title}”? O processo será encerrado.`, approved && pending.length > 0 && `Ainda em aberto: ${pending.join(', ')}.`, 'A decisão não pode ser desfeita.'].filter(Boolean).join('\n\n'))) decide.mutate(approved)
   }
   return (
     <>
       <Link className="back" to={t.processId ? '/processos/' + t.processId : '/tarefas'}>← {t.process ?? 'Tarefas'}</Link>
       <PageHead title={t.title} lead={<><Status tone={tone(t)}>{label(t)}</Status> {t.approval && 'Aprovação'}</>}>{d.canEdit && <Button onClick={() => setEditing(true)}>Editar</Button>}</PageHead>
       {t.blocked && open && <p className="note">Esta etapa espera uma aprovação anterior no processo.</p>}
-      {d.canDecide && own && <p className="note note-warn">Você está decidindo um pedido que você mesmo iniciou.</p>}
+      {d.canDecide && d.ownRequest && <p className="note note-warn">O pedido é seu, então outra pessoa precisa aprovar. Passe esta aprovação para alguém em Editar.</p>}
       {d.canDecide && d.process && d.process.openBefore.length > 0 && <p className="note note-warn">Etapas anteriores ainda em aberto: {d.process.openBefore.join(', ')}.</p>}
       <div className="split">
         <div>
@@ -195,7 +194,7 @@ function TaskView({ d }: { d: Detail }) {
             <Field label={d.canDecide ? 'Comentário da decisão' : 'Comentário'} hint={d.canDecide ? 'Obrigatório para recusar.' : undefined}>{(ids) => <textarea rows={3} maxLength={2000} value={comment} onChange={(e) => setComment(e.target.value)} {...ids} />}</Field>
             <ErrorNote error={decide.error ?? send.error} />
             <div className="form-actions">
-              {d.canDecide && <><Button kind="primary" busy={decide.isPending} onClick={() => ask(true)}>Aprovar</Button><Button kind="danger" busy={decide.isPending} onClick={() => ask(false)}>Recusar</Button></>}
+              {d.canDecide && <>{!d.ownRequest && <Button kind="primary" busy={decide.isPending} onClick={() => ask(true)}>Aprovar</Button>}<Button kind="danger" busy={decide.isPending} onClick={() => ask(false)}>Recusar</Button></>}
               <Button disabled={!comment.trim()} busy={send.isPending} onClick={() => send.mutate(undefined)}>Comentar</Button>
             </div>
           </section>
@@ -414,8 +413,8 @@ export function ProcessPage() {
   const cancel = useSave(() => api('POST', `/processes/${id}/cancel`), 'Processo cancelado.')
   const link = useSave(() => api('PUT', `/processes/${id}/employee`, { employeeId: person!.id }), 'Processo ligado ao colaborador.', () => setLinking(false))
   return (
-    <Loaded query={useApi<{ process: ProcessRow; fields: Record<string, string>; hidden: number; steps: TaskRow[] }>('/processes/' + id)}>
-      {({ process: p, fields, hidden, steps }) => (
+    <Loaded query={useApi<{ process: ProcessRow; fields: Record<string, string>; hidden: number; steps: TaskRow[]; missingDocuments: { categoryId: string; name: string }[] }>('/processes/' + id)}>
+      {({ process: p, fields, hidden, steps, missingDocuments }) => (
         <>
           <Link className="back" to="/processos">← Processos</Link>
           <PageHead title={p.name} lead={<><Status tone={p.status === 'OPEN' || p.status === 'DONE' ? 'ok' : 'off'}>{PROCESS[p.status]}</Status> <Progress p={p} /></>}>
@@ -442,6 +441,8 @@ export function ProcessPage() {
               ))}
             </ol>
           </section>
+          {p.status === 'OPEN' && missingDocuments.length > 0 && <p className="note note-warn">Para concluir, falta anexar: {missingDocuments.map((m) => m.name).join(', ')}.</p>}
+          <DocumentsPanel owner={{ processId: p.id }} canAdd={p.status === 'OPEN' || can('DOCUMENTS_MANAGE')} />
           {again && <StartProcess employee={p.employeeId ? { id: p.employeeId, name: p.employee! } : undefined} again={{ templateId: p.templateId!, fields }} onClose={() => setAgain(false)} onStarted={(next) => { setAgain(false); navigate('/processos/' + next) }} />}
           {linking && (
             <Dialog title="Ligar a um colaborador" onClose={() => setLinking(false)}>
@@ -489,8 +490,9 @@ const sign = (days: number) => (days < 0 || Object.is(days, -0) ? -1 : 1)
 
 function TemplateForm({ template, onClose }: { template?: Template; onClose: () => void }) {
   const users = useUsers()
-  const [t, setT] = useState<Omit<Template, 'id'>>(() => { if (template) { const { id: _, ...rest } = template; return rest } return { name: '', description: '', active: true, steps: [NEW_STEP], fields: [], requestAssigneeId: null } })
+  const [t, setT] = useState<Omit<Template, 'id'>>(() => { if (template) { const { id: _, ...rest } = template; return rest } return { name: '', description: '', active: true, steps: [NEW_STEP], fields: [], requestAssigneeId: null, requiredDocuments: [] } })
   const save = useSave(() => template ? api('PUT', '/process-templates/' + template.id, t) : api('POST', '/process-templates', t), 'Modelo salvo.', onClose)
+  const options = useCategories().data?.filter((c) => c.active || t.requiredDocuments.includes(c.id)).map((c): [string, string] => [c.id, c.name]) ?? []
   const step = (i: number, part: Partial<Step>) => setT({ ...t, steps: t.steps.map((s, j) => (i === j ? { ...s, ...part } : s)) })
   const move = (i: number, j: number) => { const steps = [...t.steps]; [steps[i], steps[j]] = [steps[j]!, steps[i]!]; setT({ ...t, steps }) }
   return (
@@ -519,7 +521,7 @@ function TemplateForm({ template, onClose }: { template?: Template; onClose: () 
           ))}
         </ol>
         <Button onClick={() => setT({ ...t, steps: [...t.steps, { ...NEW_STEP, days: t.steps.at(-1)?.days ?? 0, anchor: t.steps.at(-1)?.anchor ?? 'START' }] })}>Adicionar etapa</Button>
-        <p className="field-hint">Prazos que caem em fim de semana ou feriado nacional passam para o dia útil. Sem a data no cadastro, a contagem é a partir do início.</p>
+        <p className="field-hint">Prazos que caem em fim de semana ou feriado passam para o dia útil. Sem a data no cadastro, a contagem é a partir do início.</p>
         <h3>Campos preenchidos ao iniciar</h3>
         <ul className="step-editor">
           {t.fields.map((f, i) => (
@@ -530,6 +532,7 @@ function TemplateForm({ template, onClose }: { template?: Template; onClose: () 
           ))}
         </ul>
         <Button onClick={() => setT({ ...t, fields: [...t.fields, { label: '', required: false, restricted: false }] })}>Adicionar campo</Button>
+        {options.length > 0 && <CheckList legend="Documentos para concluir" hint="Sem eles, a última etapa não fecha. Valem os do processo e os do cadastro da pessoa que estejam na validade." options={options} value={t.requiredDocuments} onChange={(requiredDocuments) => setT({ ...t, requiredDocuments })} />}
         <Select label="Quem recebe os pedidos" empty="Não aceita pedidos" options={users.data?.map((u) => [u.id, u.name]) ?? []} hint="Com alguém escolhido, qualquer pessoa com acesso a tarefas pode pedir este processo." value={t.requestAssigneeId ?? ''} onChange={(e) => setT({ ...t, requestAssigneeId: e.target.value || null })} />
         <label className="toggle"><input type="checkbox" checked={t.active} onChange={(e) => setT({ ...t, active: e.target.checked })} />Disponível para iniciar processos</label>
         <ErrorNote error={save.error} />

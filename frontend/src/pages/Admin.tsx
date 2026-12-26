@@ -1,21 +1,23 @@
 import { useAssistant } from './Assistant'
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { api, download, useApi, useCan, useSave, useStructure, type Permission, type StructureItem, type StructureKind } from '../api'
 import { Link, useSearchParams } from 'react-router'
-import { formatDateTime, formatTaxId, METHOD, plural, STRUCTURE } from '../format'
+import { formatDate, formatDateTime, formatTaxId, METHOD, plural, STRUCTURE } from '../format'
 import { Button, CheckList, CopyLink, Dialog, Empty, ErrorNote, Input, Loaded, PageHead, Select, Status } from '../ui'
 import { FIELDS } from './People'
 
 interface User { id: string; email: string; name: string; roleId: string; roleName: string; status: 'INVITED' | 'ACTIVE' | 'DISABLED'; departmentIds: string[]; unitIds: string[]; self: boolean }
 interface Role { id: string; name: string; description: string; system: boolean; permissions: Permission[]; users: number }
 
+interface Invite { token: string; emailed: boolean }
+
 export const inviteUrl = (token: string) => `${location.origin}/convite#${token}`
 
-export function InviteDialog({ token, onClose }: { token: string; onClose: () => void }) {
+export function InviteDialog({ token, emailed, onClose }: { token: string; emailed?: boolean; onClose: () => void }) {
   return (
     <Dialog title="Convite pronto" onClose={onClose}>
-      <p>Envie este link à pessoa convidada. Ele vale por 7 dias, funciona uma única vez e não será mostrado de novo.</p>
+      <p>{emailed ? 'O convite também foi enviado por e-mail. Se não chegar, passe este link à pessoa.' : 'Envie este link à pessoa convidada.'} Ele vale por 7 dias, funciona uma única vez e não será mostrado de novo.</p>
       <CopyLink url={inviteUrl(token)} />
     </Dialog>
   )
@@ -24,9 +26,9 @@ export function InviteDialog({ token, onClose }: { token: string; onClose: () =>
 export function Users() {
   const can = useCan()
   const [editing, setEditing] = useState<User | 'new'>()
-  const [token, setToken] = useState<string>()
+  const [invite, setInvite] = useState<Invite>()
   const structure = useStructure()
-  const renew = useSave((id: string) => api<{ token: string }>('POST', `/users/${id}/invitation`), undefined, (r) => setToken(r.token))
+  const renew = useSave((id: string) => api<Invite>('POST', `/users/${id}/invitation`), undefined, setInvite)
   const names = (u: User) => [...u.departmentIds, ...u.unitIds].map((id) => [...(structure.data?.DEPARTMENTS ?? []), ...(structure.data?.UNITS ?? [])].find((i) => i.id === id)?.name).filter(Boolean).join(', ')
   return (
     <>
@@ -52,13 +54,13 @@ export function Users() {
           </div>
         )}
       </Loaded>
-      {editing && <UserForm user={editing === 'new' ? undefined : editing} onClose={(t) => { setEditing(undefined); setToken(t) }} />}
-      {token && <InviteDialog token={token} onClose={() => setToken(undefined)} />}
+      {editing && <UserForm user={editing === 'new' ? undefined : editing} onClose={(i) => { setEditing(undefined); setInvite(i) }} />}
+      {invite && <InviteDialog {...invite} onClose={() => setInvite(undefined)} />}
     </>
   )
 }
 
-function UserForm({ user, onClose }: { user?: User; onClose: (token?: string) => void }) {
+function UserForm({ user, onClose }: { user?: User; onClose: (invite?: Invite) => void }) {
   const roles = useApi<Role[]>('/roles')
   const structure = useStructure()
   const defaults = { name: user?.name ?? '', email: user?.email ?? '', roleId: user?.roleId ?? '', enabled: user ? user.status !== 'DISABLED' : true }
@@ -68,7 +70,7 @@ function UserForm({ user, onClose }: { user?: User; onClose: (token?: string) =>
   type Values = typeof defaults
   const save = useSave(({ email, enabled, ...v }: Values) => user
     ? api<undefined>('PUT', '/users/' + user.id, { ...v, enabled, departmentIds, unitIds })
-    : api<{ token: string }>('POST', '/users', { ...v, email, departmentIds, unitIds }), user ? 'Acesso atualizado.' : undefined, (r) => onClose(r?.token))
+    : api<Invite>('POST', '/users', { ...v, email, departmentIds, unitIds }), user ? 'Acesso atualizado.' : undefined, (r) => onClose(r))
   const role = roles.data?.find((r) => r.id === form.watch('roleId'))
   const options = (kind: StructureKind, chosen: string[]): [string, string][] => structure.data?.[kind].filter((i) => i.active || chosen.includes(i.id)).map((i) => [i.id, i.name]) ?? []
   return (
@@ -143,7 +145,7 @@ export function Structure() {
     <>
       <PageHead title="Estrutura" lead="Itens desativados deixam de aparecer em novos cadastros, mas continuam no histórico." />
       <Loaded query={useStructure()}>
-        {(all) => <div className="structure">{(Object.keys(STRUCTURE) as StructureKind[]).map((k) => <StructureList key={k} kind={k} items={all[k]} />)}</div>}
+        {(all) => <div className="structure">{(Object.keys(STRUCTURE) as StructureKind[]).map((k) => <Fragment key={k}><StructureList kind={k} items={all[k]} />{k === 'DEPARTMENTS' && <Holidays />}</Fragment>)}</div>}
       </Loaded>
     </>
   )
@@ -184,8 +186,57 @@ function StructureForm({ kind, item, onClose }: { kind: StructureKind; item: Str
   )
 }
 
+interface Settings { calculateDeadlines: boolean; trialFirstDays: number; trialTotalDays: number; blockSelfApproval: boolean; retentionEmployeeYears: number; retentionCandidateMonths: number }
+
+function RulesForm({ settings }: { settings: Settings }) {
+  const form = useForm({ defaultValues: settings })
+  const save = useSave((v: Settings) => api('PUT', '/company/settings', v), 'Regras salvas.')
+  const number = { valueAsNumber: true }
+  return (
+    <form className="panel narrow" onSubmit={form.handleSubmit((v) => save.mutate(v))}>
+      <h2>Regras</h2>
+      <p className="muted">São pontos de partida. Confirme com o jurídico e com a convenção coletiva.</p>
+      <label className="toggle"><input type="checkbox" {...form.register('calculateDeadlines')} />Calcular prazos pela admissão quando nenhuma fonte informar</label>
+      <div className="grid"><Input label="1º período de experiência, em dias" type="number" min={0} max={90} required {...form.register('trialFirstDays', number)} />
+        <Input label="Experiência total, em dias" type="number" min={0} max={90} required {...form.register('trialTotalDays', number)} /></div>
+      <p className="field-hint">O limite para tirar férias é calculado só no primeiro ciclo; os seguintes dependem de quando a pessoa tirou férias.</p>
+      <label className="toggle"><input type="checkbox" {...form.register('blockSelfApproval')} />Quem faz um pedido não pode aprová-lo</label>
+      <div className="grid"><Input label="Guardar dados de desligados, em anos" type="number" min={1} max={100} required {...form.register('retentionEmployeeYears', number)} />
+        <Input label="Guardar dados de candidatos, em meses" type="number" min={1} max={120} required {...form.register('retentionCandidateMonths', number)} /></div>
+      <p className="field-hint">Nada é apagado sozinho: depois do prazo, os nomes aparecem em Privacidade para alguém confirmar.</p>
+      <ErrorNote error={save.error} />
+      <Button type="submit" kind="primary" busy={save.isPending}>Salvar regras</Button>
+    </form>
+  )
+}
+
+interface Holiday { id: string; day: string; name: string; unitId: string | null; unit: string | null; yearly: boolean }
+
+function Holidays() {
+  const units = useStructure().data?.UNITS.filter((u) => u.active) ?? []
+  const form = useForm({ defaultValues: { day: '', name: '', unitId: '', yearly: true } })
+  const add = useSave((v: { day: string; name: string; unitId: string; yearly: boolean }) => api('POST', '/holidays', { ...v, unitId: v.unitId || null }), 'Feriado adicionado.', () => form.reset())
+  const remove = useSave((id: string) => api('DELETE', '/holidays/' + id), 'Feriado removido.')
+  return (
+    <section className="panel holidays">
+      <h2>Feriados locais</h2>
+      <p className="muted">Os nacionais já são considerados. Inclua os estaduais, os municipais e as folgas da empresa. Vale para os prazos calculados daqui em diante.</p>
+      <Loaded query={useApi<Holiday[]>('/holidays')}>{(list) => <ul>{list.map((h) => <li key={h.id}><span>{h.name}<small>{h.yearly ? `Todo ano, ${formatDate(h.day).slice(0, 5)}` : formatDate(h.day)} · {h.unit ?? 'todas as unidades'}</small></span>
+        <Button kind="quiet" aria-label={`Remover ${h.name}`} onClick={() => confirm(`Remover ${h.name}?`) && remove.mutate(h.id)}>Remover</Button></li>)}</ul>}</Loaded>
+      <form onSubmit={form.handleSubmit((v) => add.mutate(v))}>
+        <div className="grid"><Input label="Dia" type="date" required {...form.register('day')} /><Input label="Nome" required maxLength={100} {...form.register('name')} />
+          <Select label="Onde vale" empty="Todas as unidades" options={units.map((u) => [u.id, u.name])} value={form.watch('unitId')} {...form.register('unitId')} /></div>
+        <label className="toggle"><input type="checkbox" {...form.register('yearly')} />Repete todo ano no mesmo dia</label>
+        <ErrorNote error={add.error ?? remove.error} />
+        <div className="form-actions"><Button type="submit" busy={add.isPending}>Adicionar feriado</Button></div>
+      </form>
+    </section>
+  )
+}
+
 export function Company() {
-  return <><PageHead title="Empresa" /><Loaded query={useApi<{ id: string; name: string; taxId: string | null }>('/company')}>{(c) => <><CompanyForm key={c.id} company={c} /><AssistantSetting /></>}</Loaded></>
+  const rules = useApi<Settings>('/company/settings')
+  return <><PageHead title="Empresa" /><Loaded query={useApi<{ id: string; name: string; taxId: string | null }>('/company')}>{(c) => <><CompanyForm key={c.id} company={c} /><Loaded query={rules}>{(s) => <RulesForm settings={s} />}</Loaded><AssistantSetting /></>}</Loaded></>
 }
 
 function AssistantSetting() {
@@ -230,11 +281,17 @@ const ACTIONS: Record<string, string> = {
   VIEW_SAVED: 'Salvou painel ou relatório', VIEW_DELETED: 'Excluiu painel ou relatório', REPORT_EXPORTED: 'Exportou relatório', REPORT_PRINTED: 'Imprimiu relatório', MONTH_CLOSED: 'Fechou o mês',
   IMPORT_DONE: 'Importou planilha', IMPORT_DISCARDED: 'Descartou importação',
   PERSON_CREATED: 'Cadastrou colaborador', PERSON_CHANGED: 'Atualizou colaborador', PERSON_MERGED: 'Juntou cadastros repetidos', SENSITIVE_VIEWED: 'Consultou dados sensíveis', CONFLICT_RESOLVED: 'Resolveu divergência',
+  PERSON_EXPORTED: 'Baixou os dados de uma pessoa', PERSON_ANONYMIZED: 'Anonimizou cadastro', PRIVACY_REQUEST_SAVED: 'Salvou pedido de titular',
+  DOCUMENT_ADDED: 'Anexou documento', DOCUMENT_VERSION_ADDED: 'Enviou nova versão de documento', DOCUMENT_CHANGED: 'Alterou documento', DOCUMENT_DOWNLOADED: 'Baixou documento', DOCUMENT_DELETED: 'Excluiu documento', DOCUMENT_CATEGORY_SAVED: 'Salvou categoria de documento',
+  VACANCY_SAVED: 'Salvou vaga', CANDIDATE_ADDED: 'Adicionou candidato', CANDIDATE_CHANGED: 'Alterou candidato', CANDIDATE_HIRED: 'Contratou candidato', CANDIDATE_DELETED: 'Excluiu candidato',
+  SETTINGS_CHANGED: 'Alterou regras da empresa', HOLIDAY_ADDED: 'Adicionou feriado', HOLIDAY_REMOVED: 'Removeu feriado', LOGIN_LINKED: 'Ligou conta externa', LOGIN_UNLINKED: 'Desligou conta externa',
   EXTERNAL_ID_LINKED: 'Vinculou matrícula', EXTERNAL_ID_UNLINKED: 'Desvinculou matrícula',
 }
 const MEMBER_STATUS = { ACTIVE: 'Ativo', INVITED: 'Convite enviado', DISABLED: 'Desativado' }
-const CODES: Record<string, string> = { ...METHOD, ...MEMBER_STATUS, ...Object.fromEntries(FIELDS.map((f) => [f.field, f.label])) }
+const CODES: Record<string, string> = { OPEN: 'Em aberto', PAUSED: 'Pausada', FILLED: 'Preenchida', CANCELLED: 'Cancelada', DONE: 'Atendido', REFUSED: 'Negado', MICROSOFT: 'Microsoft 365', ...METHOD, ...MEMBER_STATUS, ...Object.fromEntries(FIELDS.map((f) => [f.field, f.label])) }
 const DETAILS: Record<string, string> = {
+  category: 'categoria', version: 'versão', restricted: 'restrita', required: 'obrigatória', vacancy: 'vaga', day: 'dia', calculateDeadlines: 'calcular prazos', trialFirstDays: '1º período de experiência', trialTotalDays: 'experiência total',
+  blockSelfApproval: 'impedir aprovação própria', retentionEmployeeYears: 'anos de guarda de desligados', retentionCandidateMonths: 'meses de guarda de candidatos',
   name: 'nome', email: 'e-mail', role: 'perfil', status: 'situação', previousStatus: 'situação anterior', departments: 'departamentos', units: 'unidades', permissions: 'permissões',
   user: 'usuário', previousRole: 'perfil anterior', reach: 'acesso a', previousReach: 'acesso anterior a', filters: 'filtros', merged: 'cadastro reunido', month: 'mês',
   before: 'antes', after: 'depois', active: 'em uso', method: 'forma', field: 'campo', fields: 'campos', source: 'fonte', externalId: 'matrícula', shared: 'compartilhado', title: 'título', host: 'servidor', schedule: 'agendamento', columns: 'colunas', consulted: 'consultou', rows: 'linhas', format: 'formato', file: 'arquivo', CREATE: 'novos', UPDATE: 'atualizados', UNCHANGED: 'sem mudança', PENDING: 'pendentes', SKIPPED: 'ignorados', FAILED: 'com erro',

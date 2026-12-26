@@ -4,7 +4,8 @@ import { toast } from './ui'
 
 export type Permission =
   | 'PEOPLE_VIEW' | 'PEOPLE_EDIT' | 'PEOPLE_RESOLVE' | 'PEOPLE_SENSITIVE' | 'PAYROLL_TOTALS' | 'SOURCES_VIEW' | 'SOURCES_MANAGE' | 'IMPORTS_RUN' | 'REPORTS_EXPORT' | 'VIEWS_SHARE' | 'TASKS_USE' | 'TASKS_MANAGE' | 'AUTOMATIONS_MANAGE' | 'ASSISTANT_USE'
-  | 'ORG_MANAGE' | 'USERS_VIEW' | 'USERS_MANAGE' | 'ROLES_MANAGE' | 'COMPANY_MANAGE' | 'AUDIT_VIEW'
+  | 'ORG_MANAGE' | 'USERS_VIEW' | 'USERS_MANAGE' | 'ROLES_MANAGE' | 'COMPANY_MANAGE' | 'AUDIT_VIEW' | 'PRIVACY_MANAGE'
+  | 'DOCUMENTS_VIEW' | 'DOCUMENTS_MANAGE' | 'DOCUMENTS_RESTRICTED' | 'RECRUITING_MANAGE'
 
 export interface Session {
   user: { id: string; email: string; name: string; platformAdmin: boolean } | null
@@ -28,6 +29,8 @@ export interface Claim {
 export interface PersonField {
   field: string; label: string; type: FieldType; sensitive: boolean; conflict: boolean
   officialSourceId: string | null; claims: Claim[]
+  /** Data sugerida pelas regras da empresa, quando nenhuma fonte a informou. */
+  calculated: string | null
 }
 export interface Person {
   id: string; fullName: string; status: string; fields: PersonField[]
@@ -36,7 +39,7 @@ export interface Person {
   placements: { startsOn: string | null; department: string | null; unit: string | null; position: string | null; costCenter: string | null }[]
   /** Fontes que já informaram esta pessoa e não a trouxeram no último arquivo completo. */
   absentFrom: string[]
-  createdAt: string; updatedAt: string
+  createdAt: string; updatedAt: string; anonymizedAt: string | null
 }
 
 export class ApiError extends Error {
@@ -86,7 +89,9 @@ export function saveFile(content: Blob, name: string) {
 
 export async function download(path: string, body?: unknown) {
   const response = await send(body === undefined ? 'GET' : 'POST', path, body)
-  saveFile(await response.blob(), /filename="?([^";]+)"?/.exec(response.headers.get('Content-Disposition') ?? '')?.[1] ?? 'arquivo')
+  const disposition = response.headers.get('Content-Disposition') ?? ''
+  const encoded = /filename\*=UTF-8''([^;]+)/i.exec(disposition)?.[1]
+  saveFile(await response.blob(), encoded ? decodeURIComponent(encoded) : /filename="?([^";]+)"?/.exec(disposition)?.[1] ?? 'arquivo')
 }
 
 export const useApi = <T>(path: string, enabled = true) =>

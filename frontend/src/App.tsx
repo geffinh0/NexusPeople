@@ -8,11 +8,14 @@ import { Assistant, useAssistant } from './pages/Assistant'
 import { AutomationPage, Automations } from './pages/Automations'
 import { ConnectorPage } from './pages/Connector'
 import { Months } from './pages/Months'
+import { DocumentCategories, Documents, MissingDocuments } from './pages/Documents'
 import { ImportPage, Imports } from './pages/Imports'
 import { Overview } from './pages/Overview'
 import { Deadlines, NewPerson, People } from './pages/People'
 import { PersonPage } from './pages/Person'
 import { Platform } from './pages/Platform'
+import { Privacy } from './pages/Privacy'
+import { CandidatePage, Vacancies, VacancyPage } from './pages/Recruiting'
 import { Reports } from './pages/Reports'
 import { Authorities, Compare, Sources } from './pages/Sources'
 import { Calendar, NotificationsPage, Processes, ProcessPage, Requests, TaskPage, Tasks, Templates, useInbox, Workload } from './pages/Tasks'
@@ -20,7 +23,7 @@ import { Empty, Loaded, Logo } from './ui'
 
 const ADMIN: [string, string, Permission | null][] = [
   ['usuarios', 'Usuários', 'USERS_VIEW'], ['perfis', 'Perfis de acesso', 'USERS_VIEW'],
-  ['estrutura', 'Estrutura', 'ORG_MANAGE'], ['empresa', 'Empresa', 'COMPANY_MANAGE'], ['auditoria', 'Auditoria', 'AUDIT_VIEW'],
+  ['estrutura', 'Estrutura', 'ORG_MANAGE'], ['empresa', 'Empresa', 'COMPANY_MANAGE'], ['privacidade', 'Privacidade', 'PRIVACY_MANAGE'], ['auditoria', 'Auditoria', 'AUDIT_VIEW'],
 ]
 
 export function App() {
@@ -51,6 +54,14 @@ export function App() {
             <Route path="tarefas/:id" element={<Need permission="TASKS_USE"><TaskPage /></Need>} />
             <Route path="processos/:id" element={<Need permission="TASKS_USE"><ProcessPage /></Need>} />
             <Route path="automacoes/:id" element={<Need permission="AUTOMATIONS_MANAGE"><AutomationPage /></Need>} />
+            <Route path="documentos" element={<Need permission="DOCUMENTS_VIEW"><DocumentTabs /></Need>}>
+              <Route index element={<Documents />} />
+              <Route path="faltam" element={<Need permission="PEOPLE_VIEW"><MissingDocuments /></Need>} />
+              <Route path="categorias" element={<Need permission="DOCUMENTS_MANAGE"><DocumentCategories /></Need>} />
+            </Route>
+            <Route path="vagas" element={<Need permission="RECRUITING_MANAGE"><Vacancies /></Need>} />
+            <Route path="vagas/:id" element={<Need permission="RECRUITING_MANAGE"><VacancyPage /></Need>} />
+            <Route path="candidatos/:id" element={<Need permission="RECRUITING_MANAGE"><CandidatePage /></Need>} />
             <Route path="assistente" element={<Need permission="ASSISTANT_USE"><Assistant /></Need>} />
             <Route path="avisos" element={<NotificationsPage />} />
             <Route path="relatorios" element={<Need permission="PEOPLE_VIEW"><Tabs base="/relatorios" items={[['', 'Relatórios'], ...(s.scoped ? [] : [['fechamento', 'Fechamento do mês'] as [string, string]])]} /></Need>}>
@@ -70,6 +81,7 @@ export function App() {
               <Route path="perfis" element={<Need permission="USERS_VIEW"><Roles /></Need>} />
               <Route path="estrutura" element={<Need permission="ORG_MANAGE"><Structure /></Need>} />
               <Route path="empresa" element={<Need permission="COMPANY_MANAGE"><Company /></Need>} />
+              <Route path="privacidade" element={<Need permission="PRIVACY_MANAGE">{s.scoped ? <Empty title="Só quem vê a empresa toda cuida da privacidade" /> : <Privacy />}</Need>} />
               <Route path="auditoria" element={<Need permission="AUDIT_VIEW"><AuditLog path="/audit" /></Need>} />
             </Route>
             {s.user.platformAdmin && <Route path="plataforma" element={<Tabs base="/plataforma" items={[['', 'Empresas'], ['auditoria', 'Auditoria da plataforma']]} />}>
@@ -88,6 +100,8 @@ export function App() {
 function Home({ session }: { session: Session }) {
   if (session.permissions.includes('PEOPLE_VIEW')) return <Overview />
   if (session.permissions.includes('TASKS_USE')) return <Navigate to="/tarefas" replace />
+  if (session.permissions.includes('RECRUITING_MANAGE')) return <Navigate to="/vagas" replace />
+  if (session.permissions.includes('DOCUMENTS_VIEW')) return <Navigate to="/documentos" replace />
   if (session.tenantId) {
     const first = ADMIN.find(([, , p]) => p && session.permissions.includes(p))
     if (first) return <Navigate to={'/administracao/' + first[0]} replace />
@@ -104,6 +118,11 @@ function Need({ permission, children }: { permission: Permission; children: Reac
 function AdminTabs() {
   const can = useCan()
   return <Tabs base="/administracao" items={ADMIN.filter(([, , p]) => !p || can(p)).map(([to, text]) => [to, text])} />
+}
+
+function DocumentTabs() {
+  const can = useCan()
+  return <Tabs base="/documentos" items={[['', 'Documentos'], ...(can('PEOPLE_VIEW') ? [['faltam', 'O que falta'] as [string, string]] : []), ...(can('DOCUMENTS_MANAGE') ? [['categorias', 'Categorias'] as [string, string]] : [])]} />
 }
 
 function WorkTabs() {
@@ -137,6 +156,8 @@ function Shell({ session }: { session: Session }) {
     can('PEOPLE_VIEW') && ['/', 'Visão geral'],
     can('TASKS_USE') && ['/tarefas', 'Tarefas e processos'],
     can('PEOPLE_VIEW') && ['/pessoas', 'Pessoas'],
+    can('DOCUMENTS_VIEW') && ['/documentos', 'Documentos'],
+    can('RECRUITING_MANAGE') && ['/vagas', 'Vagas'],
     can('PEOPLE_VIEW') && ['/relatorios', 'Relatórios'],
     assistant?.available && assistant.enabled && ['/assistente', 'Assistente'],
     can('SOURCES_VIEW') && ['/integracoes', 'Integrações'],
@@ -169,7 +190,7 @@ function Shell({ session }: { session: Session }) {
           <nav aria-label="Principal">
             {links.map(([to, text]) => {
               const root = '/' + to.split('/')[1]
-              const active = root === '/' ? location.pathname === '/' : location.pathname.startsWith(root) || (root === '/tarefas' && /^\/(processos|calendario|pedidos|equipe|modelos|automacoes)/.test(location.pathname))
+              const active = root === '/' ? location.pathname === '/' : location.pathname.startsWith(root) || (root === '/vagas' && location.pathname.startsWith('/candidatos')) || (root === '/tarefas' && /^\/(processos|calendario|pedidos|equipe|modelos|automacoes)/.test(location.pathname))
               return <Link key={to} to={to} className={active ? 'active' : ''} aria-current={active ? 'page' : undefined}>{text}{to === '/avisos' && unread > 0 && <span className="badge" aria-label={`${unread} não lidos`}>{unread}</span>}</Link>
             })}
           </nav>

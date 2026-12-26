@@ -12,6 +12,11 @@ Camada que conecta os sistemas de RH que a empresa já usa. Visão, módulos e f
 - Fase 6, Automações: quando algo acontece (cadastro, mudança, data do colaborador, tarefa atrasada, processo encerrado, importação, falha de API, dia útil do mês), se atender às condições, cria tarefa, inicia processo ou avisa. Com histórico, sem repetição e com trava para cargas grandes.
 - Fase 6, Assistente: perguntas em português sobre quadro, turnover, tarefas, processos e integrações, respondidas com consultas feitas no acesso de quem pergunta. Propõe tarefas, que só existem se a pessoa confirmar. Vem desligado.
 - Fase 7, Expansão: só o que não depende de decisão comercial, como backup e instalação na tela inicial do celular (pelo navegador, com conexão). Conectores de fornecedores específicos, planos e cobrança seguem em aberto.
+- Documentos: arquivos cifrados, com versões, validade e categorias restritas ou obrigatórias, em pessoas, processos e candidatos.
+- Vagas e candidatos: etapas, currículo e contratação que cria o cadastro e inicia a admissão.
+- Regras da empresa: prazos calculados pela admissão, feriados locais, quem pede não aprova e prazos de guarda.
+- Privacidade (LGPD): pedidos de titulares, exportação dos dados de uma pessoa e anonimização depois do prazo.
+- E-mail: convites e avisos, quando há um servidor SMTP configurado.
 
 A [Fase 0](docs/fase-0-levantamento.md) precisa ser preenchida com quem opera o RH.
 
@@ -30,7 +35,7 @@ Abra http://localhost:8000, entre com o administrador geral definido no `.env`, 
 sh infra/backup.sh /caminho/copias 30   # guarda 30 dias; agende no cron
 ```
 
-Leve as cópias para fora do servidor, em local protegido: elas contêm dados pessoais. CPF e salário continuam cifrados e só abrem com a mesma `NEXUS_DATA_KEY`, que precisa ser guardada em outro lugar.
+As cópias incluem os documentos anexados, então crescem com eles. Leve-as para fora do servidor, em local protegido: elas contêm dados pessoais. Documentos, CPF e salário continuam cifrados e só abrem com a mesma `NEXUS_DATA_KEY`, que precisa ser guardada em outro lugar.
 
 Para restaurar, **substituindo o banco atual**, com o mesmo `.env`:
 
@@ -43,6 +48,14 @@ docker compose up -d
 ```
 
 Ensaie a restauração em outra máquina antes de precisar dela.
+
+## E-mail
+
+Opcional. Sem `NEXUS_SMTP_HOST`, nada é enviado e quem convida repassa o link. Com ele, preencha também `NEXUS_PUBLIC_URL`, o endereço que as pessoas usam para abrir a plataforma. Cada pessoa escolhe em Minha conta se recebe um resumo por dia (padrão), cada aviso ou nada. As mensagens não trazem nome nem dado de colaborador.
+
+## Documentos
+
+Ficam cifrados no banco. `NEXUS_DOCUMENTS_QUOTA_MB` limita o espaço por empresa. Todo download vai para a auditoria.
 
 ## Desenvolver
 
@@ -72,11 +85,14 @@ cd frontend && npm install && npm run dev   # http://localhost:5173
 
 - Importação: até 10 MB e 10 mil linhas por arquivo. O formato `.xls` antigo precisa ser salvo como `.xlsx`. O arquivo fica cifrado enquanto é rascunho (até 24 h) e é apagado ao concluir; reprocessar é enviar de novo, o que não duplica ninguém.
 - Uma pessoa com dois contratos ao mesmo tempo na mesma fonte ainda não é suportada: a importação aponta o caso em vez de adivinhar.
-- Feriados: só os nacionais. Estaduais e municipais ainda não entram no cálculo de dia útil.
+- Feriados estaduais e municipais são cadastrados à mão, em Administração → Estrutura. Prazos já calculados não mudam quando um feriado é incluído.
+- Prazos calculados são um ponto de partida: o de férias cobre só o primeiro ciclo, e nenhum considera afastamentos ou convenção coletiva.
 - Uma mudança de lotação é registrada a partir do dia em que passa a valer; não há agendamento para o futuro. Na importação, ela vale do dia do envio. O histórico de lotação anterior a esta versão não existe: vale a lotação que estava no cadastro.
 - Juntar cadastros repetidos não pode ser desfeito.
-- Não há envio de e-mail: quem convida copia o link e o repassa. Pelo mesmo motivo não há "esqueci minha senha".
-- Retenção de dados e atendimento a titulares (LGPD) ainda não estão implementados: os prazos dependem do jurídico da empresa.
+- Não há "esqueci minha senha", segundo fator nem login corporativo. A base para o Microsoft 365 está pronta: veja o [roteiro](docs/login-microsoft-365.md).
+- Documentos: PDF, JPG, PNG, DOCX e XLSX de até 10 MB, sem antivírus. O conteúdo não é pesquisável.
+- Nada é apagado sozinho: ao fim do prazo de guarda, alguém confirma em Privacidade. Os prazos iniciais (5 anos para desligados, 12 meses para candidatos) precisam do aval do jurídico.
+- Uma pessoa anonimizada volta como cadastro novo se uma fonte continuar a enviá-la, e segue nas cópias de segurança antigas até elas vencerem.
 - Automações olham datas até três dias para trás se o servidor ficar parado.
 - A chave de cifra não tem rotação automática; o formato gravado já é versionado para permitir isso.
 

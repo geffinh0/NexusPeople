@@ -97,7 +97,7 @@ export const FIELDS: { field: string; label: string; type: FieldType; sensitive?
   { field: 'WORK_SCHEDULE', label: 'Jornada', type: 'TEXT' }, { field: 'SALARY', label: 'Salário', type: 'MONEY', sensitive: true },
   ...([
     ['Contato', [['PHONE', 'Telefone', 'TEXT'], ['BIRTH_DATE', 'Nascimento', 'DATE', true], ['EMERGENCY_CONTACT', 'Contato de emergência', 'TEXT', true], ['MANAGER', 'Gestor direto', 'TEXT']]],
-    ['Prazos', [['TRIAL_ENDS_ON', 'Fim da experiência', 'DATE'], ['VACATION_LIMIT', 'Limite para tirar férias', 'DATE'], ['VACATION_STARTS_ON', 'Início das férias marcadas', 'DATE'],
+    ['Prazos', [['TRIAL_FIRST_ENDS_ON', 'Fim do 1º período de experiência', 'DATE'], ['TRIAL_ENDS_ON', 'Fim da experiência', 'DATE'], ['VACATION_LIMIT', 'Limite para tirar férias', 'DATE'], ['VACATION_STARTS_ON', 'Início das férias marcadas', 'DATE'],
       ['MEDICAL_EXAM_DUE', 'Vencimento do exame periódico', 'DATE'], ['LEAVE_ENDS_ON', 'Retorno previsto do afastamento', 'DATE'], ['TERMINATION_REASON', 'Motivo do desligamento', 'TEXT']]],
     ['Benefícios', [['TRANSPORT_VOUCHER', 'Vale-transporte', 'TEXT'], ['MEAL_VOUCHER', 'Vale-refeição ou alimentação', 'TEXT'], ['HEALTH_PLAN', 'Plano de saúde', 'TEXT']]],
   ] as [string, [string, string, FieldType, boolean?][]][]).flatMap(([group, list]) => list.map(([field, label, type, sensitive]) => ({ field, label, type, sensitive, group }))),
@@ -177,7 +177,7 @@ export function PersonPicker({ label = 'Colaborador', hint, value, onChange }: {
   )
 }
 
-export interface Due { id: string; fullName: string; department: string | null; field: string; label: string; date: string }
+export interface Due { id: string; fullName: string; department: string | null; field: string; label: string; date: string; calculated: boolean }
 
 export function Deadlines() {
   const [params, setParams] = useSearchParams()
@@ -198,10 +198,10 @@ export function Deadlines() {
       <Loaded query={query}>
         {(all) => {
           const list = all.filter((d) => !only || d.field === only)
-          return list.length === 0 ? <Empty title="Nada vence nesse período"><p>As datas vêm do cadastro de cada pessoa ou das planilhas importadas.</p></Empty> : (
+          return list.length === 0 ? <Empty title="Nada vence nesse período"><p>As datas vêm do cadastro, das planilhas importadas ou do cálculo pela admissão.</p></Empty> : (
             <div className="table-wrap"><table>
               <thead><tr><th>Data</th><th>Assunto</th><th>Colaborador</th><th>Departamento</th></tr></thead>
-              <tbody>{list.map((d) => <tr key={d.id + d.field}><td className={d.date < today() ? 'late nowrap' : 'nowrap'}>{formatDate(d.date)}{d.date < today() && <small className="late">Vencido</small>}</td><td>{d.label}</td><td><Link to={'/pessoas/' + d.id}><b>{d.fullName}</b></Link></td><td>{d.department ?? '—'}</td></tr>)}</tbody>
+              <tbody>{list.map((d) => <tr key={d.id + d.field}><td className={d.date < today() ? 'late nowrap' : 'nowrap'}>{formatDate(d.date)}{d.date < today() && <small className="late">Vencido</small>}</td><td>{d.label}{d.calculated && <small>Calculado pela admissão{d.field === 'VACATION_LIMIT' && '. Confira se já tirou férias'}</small>}</td><td><Link to={'/pessoas/' + d.id}><b>{d.fullName}</b></Link></td><td>{d.department ?? '—'}</td></tr>)}</tbody>
             </table></div>
           )
         }}

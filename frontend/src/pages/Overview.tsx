@@ -206,6 +206,7 @@ function Attention({ definition, people }: Scope) {
   const sources = useApi<Source[]>('/sources', can('SOURCES_VIEW'))
   const imports = useApi<{ id: string; fileName: string; sourceId: string; status: string; mine: boolean; failed: number; pending: number }[]>('/imports', can('IMPORTS_RUN'))
   const due = useApi<Due[]>('/people/due?' + query({ days: '30', department: definition.department, unit: definition.unit }))
+  const documents = useApi<{ expired: number; expiring: number; missing: number }>('/documents/summary', can('DOCUMENTS_VIEW')).data ?? { expired: 0, expiring: 0, missing: 0 }
   const stale = sources.data?.filter((s) => s.active && s.stale) ?? []
   const late = due.data?.filter((d) => d.date < today()).length ?? 0
   // Só o arquivo mais recente de cada fonte: o anterior já foi substituído.
@@ -215,11 +216,14 @@ function Attention({ definition, people }: Scope) {
     <section>
       <h2>Precisa de atenção</h2>
       <Loaded query={useCounts(definition)}>
-        {(c) => c.conflicts + c.incomplete + stale.length + latest.length + drafts.length + (due.data?.length ?? 0) === 0 ? <p className="calm">Nenhuma divergência, vencimento próximo, cadastro incompleto ou fonte desatualizada.</p> : (
+        {(c) => c.conflicts + c.incomplete + stale.length + latest.length + drafts.length + (due.data?.length ?? 0) + documents.expired + documents.expiring + documents.missing === 0 ? <p className="calm">Nenhuma divergência, vencimento próximo, cadastro incompleto ou fonte desatualizada.</p> : (
           <ul className="attention">
             {c.conflicts > 0 && <li><Link to={people({ conflicts: 'true' })}><b>{plural(c.conflicts, 'colaborador com divergência', 'colaboradores com divergência')}</b><span>As fontes informam valores diferentes e falta decidir qual vale.</span></Link></li>}
             {c.incomplete > 0 && <li><Link to={people({ incomplete: 'true' })}><b>{plural(c.incomplete, 'cadastro incompleto', 'cadastros incompletos')}</b><span>Falta CPF, admissão, unidade, departamento ou cargo.</span></Link></li>}
             {!!due.data?.length && <li><Link to={'/pessoas/vencimentos?' + query({ days: '30', department: definition.department, unit: definition.unit })}><b>{plural(due.data.length, 'vencimento', 'vencimentos')} até daqui a 30 dias</b><span>Experiência, férias, exames e retornos.{late > 0 && ` ${late === 1 ? 'Um já passou' : `${late} já passaram`} da data.`}</span></Link></li>}
+            {documents.expired > 0 && <li><Link to="/documentos?state=expired"><b>{plural(documents.expired, 'documento vencido', 'documentos vencidos')}</b><span>De quem está no quadro. Anexe a versão nova.</span></Link></li>}
+            {documents.expiring > 0 && <li><Link to="/documentos?state=expiring"><b>{plural(documents.expiring, 'documento vence', 'documentos vencem')} em 30 dias</b></Link></li>}
+            {documents.missing > 0 && <li><Link to="/documentos/faltam"><b>{plural(documents.missing, 'documento obrigatório falta', 'documentos obrigatórios faltam')}</b><span>Veja de quem e anexe.</span></Link></li>}
             {drafts.map((r) => <li key={r.id}><Link to={'/integracoes/importacoes/' + r.id}><b>A importação de {r.fileName} não foi concluída</b><span>O arquivo foi enviado, mas nada foi gravado ainda.</span></Link></li>)}
             {latest.map((r) => <li key={r.id}><Link to={'/integracoes/importacoes/' + r.id}><b>{plural(r.failed + r.pending, 'linha ficou', 'linhas ficaram')} de fora em {r.fileName}</b><span>Veja os motivos e envie o arquivo corrigido.</span></Link></li>)}
             {stale.map((s) => <li key={s.id}><Link to="/integracoes"><b>{s.name} está desatualizada</b><span>Último recebimento {ago(s.lastReceivedAt!)}; o esperado é a cada {plural(s.freshnessDays!, 'dia', 'dias')}.</span></Link></li>)}

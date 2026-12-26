@@ -216,6 +216,18 @@ form.panel > h2:not(:first-child) { margin-top: 26px; }
 
 /* Tarefas */
 textarea { resize: vertical; }
+/* Botão que age como link, para baixar um arquivo. */
+.as-link { font: inherit; background: none; border: 0; padding: 0; color: inherit; text-decoration: underline; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.headline > div { display: flex; align-items: baseline; gap: 10px; color: var(--ink-2); }
+form > .field-hint + .btn { margin-top: 8px; }
+.panel > .sheet + h2 { margin-top: 24px; }
+.panel p > .btn { margin-top: 8px; }
+.stage { margin-top: 28px; }
+.stage > h2 { margin-bottom: 12px; }
+.stage > p { margin: 12px 0; }
+.origins { margin: 16px 0; }
+.headline + .filters { margin-top: 20px; }
+.steps + .note, section + .note { margin-top: 20px; }
 .prose { white-space: pre-wrap; overflow-wrap: anywhere; }
 .panel > .prose + h2 { margin-top: 20px; }
 .sheet { margin: 0; display: grid; gap: 2px; }

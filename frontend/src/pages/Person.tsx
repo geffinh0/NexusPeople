@@ -1,9 +1,10 @@
 import { useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { Link, useParams } from 'react-router'
-import { api, useApi, useCan, useSave, type Person, type PersonField, type Source } from '../api'
+import { api, useApi, useCan, useSave, type Permission, type Person, type PersonField, type Source } from '../api'
 import { ago, formatDate, formatDateTime, formatValue, METHOD, STATUS, statusTone, today } from '../format'
 import { Button, Dialog, ErrorNote, Input, Loaded, PageHead, Select, SourceTag, Status, toast } from '../ui'
+import { DocumentsPanel } from './Documents'
 import { PersonWork } from './Tasks'
 import { FIELDS, PersonPicker, PLACEMENT, SourceSelect, toApi, ValueInput } from './People'
 
@@ -15,7 +16,10 @@ export function PersonPage() {
 }
 
 function Detail({ person }: { person: Person }) {
-  const can = useCan()
+  const allowed = useCan()
+  const gone = person.anonymizedAt !== null
+  /** Um cadastro anonimizado só pode ser visto. */
+  const can = (p: Permission) => allowed(p) && !(gone && (p === 'PEOPLE_EDIT' || p === 'PEOPLE_RESOLVE'))
   const [merging, setMerging] = useState(false)
   const [all, setAll] = useState(false)
   const [editing, setEditing] = useState<PersonField>()
@@ -27,7 +31,7 @@ function Detail({ person }: { person: Person }) {
   const sources = useApi<Source[]>('/sources', can('PEOPLE_EDIT'))
   const hasSensitive = person.fields.some((f) => f.sensitive && f.claims.length > 0)
   const conflicts = person.fields.filter((f) => f.conflict).length
-  const optional = (f: PersonField) => f.claims.length === 0 && !!FIELDS.find((x) => x.field === f.field)?.group
+  const optional = (f: PersonField) => f.claims.length === 0 && !f.calculated && !!FIELDS.find((x) => x.field === f.field)?.group
   const hiddenFields = person.fields.filter(optional).length
   const show = (f: PersonField, c: PersonField['claims'][number]) => formatValue(f.type, revealed?.[f.field]?.[c.sourceId] ?? c.display)
 
@@ -39,6 +43,7 @@ function Detail({ person }: { person: Person }) {
           ? <Button onClick={() => setRevealed(undefined)}>Ocultar dados sensíveis</Button>
           : <Button busy={reveal.isPending} onClick={() => reveal.mutate(undefined)} title="A consulta fica registrada na auditoria">Mostrar dados sensíveis</Button>)}
       </PageHead>
+      {gone && <p className="note">Cadastro anonimizado em {formatDateTime(person.anonymizedAt!)}. Ficaram só a situação, as datas e a lotação, para os números.</p>}
       {person.absentFrom.length > 0 && <p className="note note-warn">Não veio no último arquivo de {person.absentFrom.join(' e de ')}. Se saiu da empresa, registre o desligamento.</p>}
       <ErrorNote error={reveal.error ?? resolve.error ?? unlink.error} />
       {conflicts > 0 && <p className="note note-warn">{conflicts === 1 ? 'Há um campo em que as fontes discordam.' : `Há ${conflicts} campos em que as fontes discordam.`} {can('PEOPLE_RESOLVE') ? 'Escolha abaixo o valor que vale.' : ''}</p>}
@@ -51,7 +56,7 @@ function Detail({ person }: { person: Person }) {
               <div key={f.field} className={f.conflict ? 'fact conflict' : 'fact'}>
                 <h3>{f.label}</h3>
                 <div>
-                  {current ? <p className="value">{show(f, current)}</p> : <p className="value missing">Não informado</p>}
+                  {current ? <p className="value">{show(f, current)}</p> : f.calculated ? <><p className="value">{formatDate(f.calculated)}</p><p className="origin"><span>Calculado pela admissão; nenhuma fonte informou</span></p></> : <p className="value missing">Não informado</p>}
                   {current && <Origin claim={current} official={f.officialSourceId === current.sourceId} />}
                   {others.length > 0 && (
                     <ul className="claims">
@@ -74,6 +79,7 @@ function Detail({ person }: { person: Person }) {
         </section>
         <div>
           {can('TASKS_USE') && <PersonWork person={{ id: person.id, name: person.fullName }} />}
+          {can('DOCUMENTS_VIEW') && <DocumentsPanel owner={{ employeeId: person.id }} canAdd={can('DOCUMENTS_MANAGE') && !gone} />}
           <section className="panel">
             <h2>Matrículas nos sistemas</h2>
             {person.externalIds.length === 0 && <p className="muted">Nenhum sistema ligado a este cadastro.</p>}

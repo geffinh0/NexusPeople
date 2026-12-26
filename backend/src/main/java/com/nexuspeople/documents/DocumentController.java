@@ -119,6 +119,7 @@ public class DocumentController {
         if (employee != null) { where.append(" and d.employee_id = :employee"); params.put("employee", employee); }
         if (process != null) { where.append(" and d.process_id = :process"); params.put("process", process); }
         if (candidate != null) { where.append(" and d.candidate_id = :candidate"); params.put("candidate", candidate); }
+        else where.append(" and (d.employee_id is not null or d.process_id is not null)"); // currículos ficam na página do candidato
         if (category != null) { where.append(" and d.category_id = :category"); params.put("category", category); }
         if (state.equals("expired")) where.append(" and ").append(CURRENT).append(" and d.expires_on < brazil_today()");
         if (state.equals("expiring")) {
