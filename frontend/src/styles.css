@@ -183,6 +183,10 @@ dialog h2 { font-size: 20px; }
 .report-builder .checklist legend { margin-bottom: 4px; }
 .report-builder + section .page-head { margin-bottom: 8px; align-items: center; }
 
+main > .panel + .panel { margin-top: 16px; }
+.panel > .actions + .muted { margin-top: 12px; }
+form.panel > h2:not(:first-child) { margin-top: 26px; }
+
 /* Tarefas */
 textarea { resize: vertical; }
 .prose { white-space: pre-wrap; overflow-wrap: anywhere; }

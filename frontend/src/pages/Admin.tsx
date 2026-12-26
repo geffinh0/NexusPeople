@@ -206,6 +206,7 @@ const ACTIONS: Record<string, string> = {
   COMPANY_CREATED: 'Criou a empresa', COMPANY_CHANGED: 'Alterou dados da empresa', COMPANY_ACTIVATED: 'Reativou empresa', COMPANY_SUSPENDED: 'Suspendeu empresa',
   STRUCTURE_CREATED: 'Adicionou à estrutura', STRUCTURE_CHANGED: 'Alterou a estrutura',
   SOURCE_CREATED: 'Registrou fonte', SOURCE_CHANGED: 'Alterou fonte', AUTHORITY_CHANGED: 'Definiu fonte oficial',
+  CONNECTOR_SAVED: 'Salvou conexão por API', CONNECTOR_REMOVED: 'Removeu conexão por API',
   TASK_CREATED: 'Criou tarefa', TASK_UPDATED: 'Alterou tarefa', TASK_STATUS: 'Mudou situação de tarefa', APPROVAL_GRANTED: 'Aprovou', APPROVAL_REJECTED: 'Recusou',
   PROCESS_STARTED: 'Iniciou processo', PROCESS_DONE: 'Processo concluído', PROCESS_CANCELLED: 'Cancelou processo', PROCESS_TEMPLATE_SAVED: 'Salvou modelo de processo',
   VIEW_SAVED: 'Salvou painel ou relatório', VIEW_DELETED: 'Excluiu painel ou relatório', REPORT_EXPORTED: 'Exportou relatório',
@@ -217,7 +218,7 @@ const MEMBER_STATUS = { ACTIVE: 'Ativo', INVITED: 'Convite enviado', DISABLED: '
 const CODES: Record<string, string> = { ...METHOD, ...MEMBER_STATUS, ...Object.fromEntries(FIELDS.map((f) => [f.field, f.label])) }
 const DETAILS: Record<string, string> = {
   name: 'nome', email: 'e-mail', role: 'perfil', status: 'situação', previousStatus: 'situação anterior', departments: 'departamentos', units: 'unidades', permissions: 'permissões',
-  before: 'antes', after: 'depois', active: 'em uso', method: 'forma', field: 'campo', fields: 'campos', source: 'fonte', externalId: 'matrícula', shared: 'compartilhado', title: 'título', columns: 'colunas', rows: 'linhas', format: 'formato', file: 'arquivo', CREATE: 'novos', UPDATE: 'atualizados', UNCHANGED: 'sem mudança', PENDING: 'pendentes', SKIPPED: 'ignorados', FAILED: 'com erro',
+  before: 'antes', after: 'depois', active: 'em uso', method: 'forma', field: 'campo', fields: 'campos', source: 'fonte', externalId: 'matrícula', shared: 'compartilhado', title: 'título', host: 'servidor', schedule: 'agendamento', columns: 'colunas', rows: 'linhas', format: 'formato', file: 'arquivo', CREATE: 'novos', UPDATE: 'atualizados', UNCHANGED: 'sem mudança', PENDING: 'pendentes', SKIPPED: 'ignorados', FAILED: 'com erro',
 }
 interface Entry { id: number; at: string; actorName: string | null; action: string; entityType: string | null; entityId: string | null; detail: Record<string, unknown>; ip: string | null }
 

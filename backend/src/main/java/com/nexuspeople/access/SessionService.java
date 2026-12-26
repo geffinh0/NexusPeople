@@ -103,16 +103,26 @@ public class SessionService {
         var none = new Actor(s.userId(), s.email(), s.email(), s.platformAdmin(), null, null, Set.of(), List.of(), List.of());
         if (s.tenantId() == null) return Optional.of(none);
 
-        scope.enter(s.userId(), s.tenantId(), s.platformAdmin());
-        return Optional.of(db.sql("""
+        return Optional.of(member(s.userId(), s.email(), s.platformAdmin(), s.tenantId()).orElse(none));
+    }
+
+    /** O acesso atual de uma pessoa a uma empresa, para rotinas agendadas. Nunca com poderes de administrador geral. */
+    @Transactional
+    Optional<Actor> actor(UUID userId, UUID tenantId) {
+        return member(userId, db.sql("select email from app_user where id = :id").param("id", userId).query(String.class).single(), false, tenantId);
+    }
+
+    private Optional<Actor> member(UUID userId, String email, boolean platformAdmin, UUID tenantId) {
+        scope.enter(userId, tenantId, platformAdmin);
+        return db.sql("""
                 select m.display_name, r.name as role_name, r.permissions, m.department_ids, m.unit_ids
                 from membership m join role r on r.id = m.role_id join tenant t on t.id = m.tenant_id
                 where m.user_id = :user and m.tenant_id = :tenant and m.status = 'ACTIVE' and t.active""")
-                .param("user", s.userId()).param("tenant", s.tenantId())
-                .query((rs, i) -> new Actor(s.userId(), s.email(), rs.getString("display_name"), s.platformAdmin(), s.tenantId(),
+                .param("user", userId).param("tenant", tenantId)
+                .query((rs, i) -> new Actor(userId, email, rs.getString("display_name"), platformAdmin, tenantId,
                         rs.getString("role_name"), permissions(rs.getArray("permissions")),
                         uuids(rs.getArray("department_ids")), uuids(rs.getArray("unit_ids"))))
-                .optional().orElse(none));
+                .optional();
     }
 
     @Transactional

@@ -13,6 +13,7 @@ spring:
     max-request-size: 11MB
     # Mantém o arquivo em memória: planilhas de pessoal não passam em claro pelo disco.
     file-size-threshold: 11MB
+  task.scheduling.pool.size: 4 # uma busca demorada não segura as outras rotinas
   jackson:
     deserialization.fail-on-null-for-primitives: false # campo booleano ausente vale falso
     deserialization.fail-on-unknown-properties: true
@@ -27,6 +28,8 @@ nexus:
   # 32 bytes em base64 (openssl rand -base64 32). Sem ela a aplicação não inicia.
   data-key: ${NEXUS_DATA_KEY}
   cookie-secure: ${NEXUS_COOKIE_SECURE:true}
+  # Sistemas da rede interna que os conectores podem acessar, separados por vírgula. Vazio: só a internet pública.
+  internal-hosts: ${NEXUS_INTERNAL_HOSTS:}
   bootstrap:
     email: ${NEXUS_BOOTSTRAP_EMAIL:}
     password: ${NEXUS_BOOTSTRAP_PASSWORD:}

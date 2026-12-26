@@ -4,6 +4,7 @@ import { Link, Navigate, NavLink, Outlet, Route, Routes, useLocation, useNavigat
 import { api, useCan, useSession, type Permission, type Session } from './api'
 import { AcceptInvitation, Account, Login } from './pages/Access'
 import { AuditLog, Company, Roles, Structure, Users } from './pages/Admin'
+import { ConnectorPage } from './pages/Connector'
 import { ImportPage, Imports } from './pages/Imports'
 import { Overview } from './pages/Overview'
 import { NewPerson, People } from './pages/People'
@@ -46,6 +47,7 @@ export function App() {
               <Route index element={<Sources />} />
               <Route path="importacoes" element={<Imports />} />
               <Route path="importacoes/:id" element={<ImportPage />} />
+              <Route path="conexao/:source" element={<Need permission="SOURCES_MANAGE"><ConnectorPage /></Need>} />
               <Route path="oficiais" element={<Authorities />} />
             </Route>
             <Route path="administracao" element={<AdminTabs />}>

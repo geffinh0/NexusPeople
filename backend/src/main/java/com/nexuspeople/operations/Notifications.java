@@ -44,8 +44,11 @@ public class Notifications {
     }
 
     /** Avisa cada pessoa uma vez, menos quem fez a ação. Requer a transação da empresa. */
-    public void send(Collection<UUID> users, String text, String link) {
-        UUID me = Actor.current().map(Actor::userId).orElse(null);
+    public void send(Collection<UUID> users, String text, String link) { send(users, false, text, link); }
+
+    /** @param self rotinas automáticas avisam também a pessoa em nome de quem rodam */
+    public void send(Collection<UUID> users, boolean self, String text, String link) {
+        UUID me = self ? null : Actor.current().map(Actor::userId).orElse(null);
         var targets = users.stream().filter(Objects::nonNull).filter(u -> !u.equals(me)).distinct().toArray(UUID[]::new);
         if (targets.length == 0) return;
         db.sql("insert into notification (tenant_id, user_id, text, link) select ctx_tenant(), u, :text, :link from unnest(:users) u")

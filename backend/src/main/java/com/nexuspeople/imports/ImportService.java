@@ -34,7 +34,7 @@ public class ImportService {
     private static final String MASK = "••••••";
     private static final String CPF_LIKE = "\\d{3}\\.?\\d{3}\\.?\\d{3}-?\\d{2}";
 
-    record Draft(UUID id, UUID sourceId, String sourceName, boolean sourceActive, String fileName, byte[] fileHash) {}
+    record Draft(UUID id, UUID sourceId, String sourceName, boolean sourceActive, String fileName, byte[] fileHash, String origin) {}
     record Column(int index, String header, List<String> samples) {}
     record Cell(String label, String before, String after) {}
     record LineView(int line, String externalId, String name, Plan.Outcome outcome, List<String> messages, List<Cell> cells,
@@ -63,7 +63,25 @@ public class ImportService {
         this.json = json;
     }
 
-    public UUID upload(UUID sourceId, String fileName, byte[] file) {
+    public UUID upload(UUID sourceId, String fileName, byte[] file) { return draft(sourceId, fileName, file, "FILE"); }
+
+    /** Tabela trazida por um conector, com o cabeçalho na primeira linha. */
+    public UUID receive(UUID sourceId, String name, byte[] table) { return draft(sourceId, name, table, "API"); }
+
+    public boolean hasMapping(UUID sourceId) {
+        return db.sql("select exists (select 1 from import_template where source_id = :source)").param("source", sourceId).query(Boolean.class).single();
+    }
+
+    /** Executa sem conferência humana, com o mapeamento guardado e as mesmas regras. O que ficar em dúvida não entra. */
+    public void runMapped(UUID id) {
+        var draft = draft(id);
+        var layout = layout(file(id), null, 1);
+        var template = template(draft.sourceId(), layout.names(), true);
+        if (template == null) throw ApiException.conflict("As colunas da API mudaram ou ainda não foram mapeadas. Busque os dados, confira e guarde o mapeamento.");
+        run(id, suggest(layout, template), false);
+    }
+
+    private UUID draft(UUID sourceId, String fileName, byte[] file, String origin) {
         assertUnrestricted();
         if (file.length == 0) throw ApiException.invalid("O arquivo está vazio.");
         if (!db.sql("select active and not builtin from data_source where id = :id").param("id", sourceId).query(Boolean.class).optional().orElse(false))
@@ -71,9 +89,9 @@ public class ImportService {
         if (layout(file, null, null).rows().isEmpty()) throw ApiException.invalid("O arquivo não tem linhas de dados abaixo do cabeçalho.");
         String name = fileName == null || fileName.isBlank() ? "arquivo" : fileName.replaceAll(".*[/\\\\]", "");
         UUID id = db.sql("""
-                insert into import_run (tenant_id, source_id, file_name, file_hash, created_by)
-                values (ctx_tenant(), :source, :name, :hash, ctx_user()) returning id""")
-                .param("source", sourceId).param("name", name.length() > 200 ? name.substring(name.length() - 200) : name)
+                insert into import_run (tenant_id, source_id, file_name, file_hash, origin, created_by)
+                values (ctx_tenant(), :source, :name, :hash, :origin, ctx_user()) returning id""")
+                .param("source", sourceId).param("origin", origin).param("name", name.length() > 200 ? name.substring(name.length() - 200) : name)
                 .param("hash", vault.index(new String(file, StandardCharsets.ISO_8859_1), Actor.require().tenantId() + "|import"))
                 .query(UUID.class).single();
         db.sql("insert into import_file (import_id, tenant_id, content) values (:id, ctx_tenant(), :content)")
@@ -85,11 +103,11 @@ public class ImportService {
     public Preview preview(UUID id, Options requested, Plan.Outcome only, int page) {
         var draft = draft(id);
         byte[] file = file(id);
-        var layout = layout(file, requested == null ? null : requested.sheet(), requested == null ? null : requested.headerLine());
+        var layout = layout(file, requested == null ? null : requested.sheet(), requested != null ? requested.headerLine() : draft.origin().equals("API") ? Integer.valueOf(1) : null);
         boolean fromTemplate = false;
         Options options = requested;
         if (options == null) {
-            var template = template(draft.sourceId(), layout.names());
+            var template = template(draft.sourceId(), layout.names(), false);
             fromTemplate = template != null;
             options = suggest(layout, template);
         } else options = new Options(layout.table().sheet(), layout.header().line(), options.columns(), options.dateOrder(),
@@ -125,7 +143,7 @@ public class ImportService {
         if (counts.getOrDefault(Plan.Outcome.CREATE, 0L) + counts.getOrDefault(Plan.Outcome.UPDATE, 0L) + counts.getOrDefault(Plan.Outcome.UNCHANGED, 0L) == 0)
             throw ApiException.invalid("Nenhuma linha está pronta para importar. Resolva os erros e as pendências primeiro.");
 
-        apply(id, draft.sourceId(), plan);
+        apply(draft, plan);
         hub.received(draft.sourceId());
         saveIssues(id, plan);
         if (saveTemplate) saveTemplate(draft.sourceId(), layout.names(), options);
@@ -152,17 +170,17 @@ public class ImportService {
     @Scheduled(fixedDelayString = "PT30M")
     void purgeExpired() { db.sql("select purge_expired_imports()").query().listOfRows(); }
 
-    private void apply(UUID importId, UUID sourceId, Plan plan) {
+    private void apply(Draft draft, Plan plan) {
         var lines = plan.lines().stream().filter(l -> l.outcome == Plan.Outcome.CREATE || l.outcome == Plan.Outcome.UPDATE || l.outcome == Plan.Outcome.UNCHANGED).toList();
         var created = new HashMap<String, String>();
         for (var line : lines) line.toCreate.forEach((field, name) ->
                 line.values.put(field, created.computeIfAbsent(field + "|" + Text.key(name), k -> reference(field, name))));
         try {
-            var people = hub.recordAll(new EmployeeHub.Origin(sourceId, "FILE", importId),
+            var people = hub.recordAll(new EmployeeHub.Origin(draft.sourceId(), draft.origin(), draft.id()),
                     lines.stream().map(l -> new EmployeeHub.Entry(l.employeeId, l.values, l.transformations)).toList());
             var links = new LinkedHashMap<String, UUID>();
             for (int i = 0; i < lines.size(); i++) if (lines.get(i).externalId != null) links.put(lines.get(i).externalId, people.get(i));
-            hub.linkAll(sourceId, links);
+            hub.linkAll(draft.sourceId(), links);
         } catch (ApiException e) {
             throw new ApiException(e.status(), "Nada foi importado. " + e.getMessage());
         }
@@ -196,7 +214,7 @@ public class ImportService {
     private Draft draft(UUID id) {
         assertUnrestricted();
         return db.sql("""
-                select i.id, i.source_id, s.name as source_name, s.active as source_active, i.file_name, i.file_hash
+                select i.id, i.source_id, s.name as source_name, s.active as source_active, i.file_name, i.file_hash, i.origin
                 from import_run i join data_source s on s.id = i.source_id
                 where i.id = :id and i.status = 'DRAFT' and i.created_by = ctx_user() for update of i""")
                 .param("id", id).query(Draft.class).optional().orElseThrow(ApiException::notFound);
@@ -292,10 +310,12 @@ public class ImportService {
         return targets.stream().allMatch(t -> t.equals(Options.EXTERNAL_ID)) ? "Indique ao menos uma coluna com informações para importar." : null;
     }
 
-    private Template template(UUID sourceId, List<String> names) {
-        return db.sql("select options from import_template where source_id = :source and signature = :signature")
-                .param("source", sourceId).param("signature", String.join("\n", names)).query(String.class).optional()
-                .map(t -> json.readValue(t, Template.class)).orElse(null);
+    /** @param tolerant sem mapeamento para exatamente estas colunas, aceita o mais recente cujas colunas usadas continuam todas aqui */
+    private Template template(UUID sourceId, List<String> names, boolean tolerant) {
+        return db.sql("select options from import_template where source_id = :source" + (tolerant ? "" : " and signature = :signature")
+                        + " order by signature = :signature desc, updated_at desc")
+                .param("source", sourceId).param("signature", String.join("\n", names)).query(String.class).list().stream()
+                .map(t -> json.readValue(t, Template.class)).filter(t -> names.containsAll(t.columns().keySet())).findFirst().orElse(null);
     }
 
     private void saveTemplate(UUID sourceId, List<String> names, Options options) {

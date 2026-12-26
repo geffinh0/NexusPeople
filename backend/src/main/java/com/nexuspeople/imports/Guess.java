@@ -48,7 +48,11 @@ final class Guess {
     private static String header(String raw) { return Text.key(raw).replaceAll("\\b(de|do|da|dos|das|no|na|nº|n)\\b", " ").replaceAll("\\s+", " ").strip(); }
 
     /** Destino provável de uma coluna, ou nulo. */
-    static String target(String header) { return ALIASES.get(header(header)); }
+    static String target(String header) {
+        String found = ALIASES.get(header(header));
+        // Campo aninhado de uma API: "setor.nome" é o setor.
+        return found != null || !header.matches(".+\\.(nome|name|descricao|description)") ? found : ALIASES.get(header(header.substring(0, header.lastIndexOf('.'))));
+    }
 
     /** Situação provável para o texto da planilha, com ou sem código na frente ("1 - Trabalhando"), ou nulo. */
     static String status(String raw) {

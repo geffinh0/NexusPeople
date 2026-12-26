@@ -26,7 +26,7 @@ export function Sources() {
                     <td><Link to={'/pessoas?source=' + s.id}>{s.people.toLocaleString('pt-BR')}</Link></td>
                     <td>{s.lastReceivedAt ? ago(s.lastReceivedAt) : 'Nada ainda'}{s.freshnessDays && <small>Esperado a cada {plural(s.freshnessDays, 'dia', 'dias')}</small>}</td>
                     <td><Status tone={!s.active ? 'off' : s.stale ? 'warn' : 'ok'}>{!s.active ? 'Pausada' : s.stale ? 'Desatualizada' : 'Ativa'}</Status></td>
-                    <td className="row-actions">{!s.builtin && s.active && can('IMPORTS_RUN') && <Link className="btn btn-quiet" to={'/integracoes/importacoes?fonte=' + s.id}>Importar</Link>}{!s.builtin && can('SOURCES_MANAGE') && <Button kind="quiet" aria-label={`Editar ${s.name}`} onClick={() => setEditing(s)}>Editar</Button>}</td>
+                    <td className="row-actions">{!s.builtin && s.active && can('IMPORTS_RUN') && <Link className="btn btn-quiet" to={'/integracoes/importacoes?fonte=' + s.id}>Importar</Link>}{!s.builtin && s.method === 'API' && can('SOURCES_MANAGE') && <Link className="btn btn-quiet" to={'/integracoes/conexao/' + s.id}>Conexão</Link>}{!s.builtin && can('SOURCES_MANAGE') && <Button kind="quiet" aria-label={`Editar ${s.name}`} onClick={() => setEditing(s)}>Editar</Button>}</td>
                   </tr>
                 ))}
               </tbody>
