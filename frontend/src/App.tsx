@@ -1,8 +1,7 @@
-import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
-import { Link, Navigate, NavLink, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router'
+import { Link, Navigate, NavLink, Outlet, Route, Routes, useLocation } from 'react-router'
 import { api, useCan, useSession, type Permission, type Session } from './api'
-import { AcceptInvitation, Account, Login } from './pages/Access'
+import { AcceptInvitation, Account, Login, SignInAgain } from './pages/Access'
 import { AuditLog, Company, Roles, Structure, Users } from './pages/Admin'
 import { Assistant, useAssistant } from './pages/Assistant'
 import { AutomationPage, Automations } from './pages/Automations'
@@ -34,7 +33,7 @@ export function App() {
     <Loaded query={session}>
       {(s) => !s.user ? <Login /> : (
         <Routes>
-          <Route element={<Shell session={s} />}>
+          <Route element={<><Shell session={s} />{s.expired && <SignInAgain session={s} />}</>}>
             <Route index element={<Home session={s} />} />
             <Route path="pessoas" element={<Need permission="PEOPLE_VIEW"><Tabs base="/pessoas" items={[['', 'Colaboradores'], ['vencimentos', 'Vencimentos']]} /></Need>}>
               <Route index element={<People />} />
@@ -77,6 +76,7 @@ export function App() {
               <Route path="comparar" element={<Need permission="PEOPLE_VIEW"><Compare /></Need>} />
             </Route>
             <Route path="administracao" element={<AdminTabs />}>
+              <Route index element={<AdminStart />} />
               <Route path="usuarios" element={<Need permission="USERS_VIEW"><Users /></Need>} />
               <Route path="perfis" element={<Need permission="USERS_VIEW"><Roles /></Need>} />
               <Route path="estrutura" element={<Need permission="ORG_MANAGE"><Structure /></Need>} />
@@ -115,8 +115,15 @@ function Need({ permission, children }: { permission: Permission; children: Reac
   return useCan()(permission) ? children : <Empty title="Você não tem acesso a esta área"><p>Se precisar dela, fale com quem administra a empresa.</p></Empty>
 }
 
+function AdminStart() {
+  const can = useCan()
+  const first = ADMIN.find(([, , p]) => !p || can(p))
+  return first ? <Navigate to={first[0]} replace /> : null
+}
+
 function AdminTabs() {
   const can = useCan()
+  if (!ADMIN.some(([, , p]) => !p || can(p))) return <Empty title="Você não tem acesso a esta área"><p>Se precisar dela, fale com quem administra a empresa.</p></Empty>
   return <Tabs base="/administracao" items={ADMIN.filter(([, , p]) => !p || can(p)).map(([to, text]) => [to, text])} />
 }
 
@@ -143,11 +150,9 @@ function Tabs({ base, items }: { base: string; items: [string, string][] }) {
 
 function Shell({ session }: { session: Session }) {
   const can = useCan()
-  const client = useQueryClient()
-  const navigate = useNavigate()
-  const location = useLocation()
+  const { pathname, key } = useLocation()
   const [open, setOpen] = useState(false)
-  useEffect(() => setOpen(false), [location])
+  useEffect(() => setOpen(false), [key])
 
   const unread = useInbox(!!session.tenantId).data?.unread ?? 0
   const assistant = useAssistant(can('ASSISTANT_USE')).data
@@ -166,7 +171,8 @@ function Shell({ session }: { session: Session }) {
     session.user!.platformAdmin && ['/plataforma', 'Plataforma'],
   ].filter(Boolean) as [string, string][]
 
-  const reset = async () => { client.clear(); navigate('/') }
+  /** Recarrega tudo: nada do acesso anterior pode ficar na memória da página. */
+  const reset = () => location.assign('/')
   return (
     <div className="shell">
       <a className="skip" href="#conteudo">Ir para o conteúdo</a>
@@ -190,7 +196,7 @@ function Shell({ session }: { session: Session }) {
           <nav aria-label="Principal">
             {links.map(([to, text]) => {
               const root = '/' + to.split('/')[1]
-              const active = root === '/' ? location.pathname === '/' : location.pathname.startsWith(root) || (root === '/vagas' && location.pathname.startsWith('/candidatos')) || (root === '/tarefas' && /^\/(processos|calendario|pedidos|equipe|modelos|automacoes)/.test(location.pathname))
+              const active = root === '/' ? pathname === '/' : pathname.startsWith(root) || (root === '/vagas' && pathname.startsWith('/candidatos')) || (root === '/tarefas' && /^\/(processos|calendario|pedidos|equipe|modelos|automacoes)/.test(pathname))
               return <Link key={to} to={to} className={active ? 'active' : ''} aria-current={active ? 'page' : undefined}>{text}{to === '/avisos' && unread > 0 && <span className="badge" aria-label={`${unread} não lidos`}>{unread}</span>}</Link>
             })}
           </nav>

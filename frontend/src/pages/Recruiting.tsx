@@ -3,8 +3,10 @@ import { useForm } from 'react-hook-form'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { api, ApiError, useApi, useCan, useSave, useStructure, type StructureKind } from '../api'
 import { ago, formatDate, formatDateTime, plural, today } from '../format'
-import { Button, Dialog, Empty, ErrorNote, Field, Input, Loaded, PageHead, Select, Status } from '../ui'
+import { Button, Dialog, Empty, ErrorNote, Field, Input, Loaded, PageHead, Select, Status, toast } from '../ui'
 import { DocumentsPanel } from './Documents'
+import { PersonPicker } from './People'
+import { FieldInputs, type CustomField } from './Tasks'
 
 interface Vacancy {
   id: string; title: string; description: string; departmentId: string | null; department: string | null; unitId: string | null; unit: string | null; positionId: string | null; position: string | null; openings: number
@@ -141,7 +143,10 @@ export function CandidatePage() {
   const navigate = useNavigate()
   const [dialog, setDialog] = useState<'edit' | 'hire'>()
   const [comment, setComment] = useState('')
-  const move = useSave((stage: string) => api('POST', `/candidates/${id}/stage`, { stage }), 'Etapa atualizada.')
+  const [stage, setStage] = useState<Stage>()
+  const [note, setNote] = useState('')
+  const move = useSave(() => api('POST', `/candidates/${id}/stage`, { stage, note }), 'Etapa atualizada.', () => { setStage(undefined); setNote('') })
+  const undo = useSave(() => api<{ pendingProcesses: number }>('POST', `/candidates/${id}/undo-hire`), undefined, (r) => toast(r.pendingProcesses > 0 ? 'Contratação desfeita. Peça a quem gerencia as tarefas para cancelar o processo de admissão.' : 'Contratação desfeita. A posição voltou a ficar aberta.'))
   const send = useSave(() => api('POST', `/candidates/${id}/comments`, { body: comment }), undefined, () => setComment(''))
   const remove = useSave((_: string) => api('DELETE', '/candidates/' + id), 'Candidato excluído.', () => navigate('/vagas'))
   return (
@@ -152,12 +157,15 @@ export function CandidatePage() {
           <Button onClick={() => setDialog('edit')}>Editar</Button>
           {c.stage !== 'HIRED' && !closed(v) && can('PEOPLE_EDIT') && <Button kind="primary" onClick={() => setDialog('hire')}>Contratar</Button>}
         </PageHead>
-        <ErrorNote error={move.error ?? remove.error} />
-        {c.employeeId && <p className="note">Contratado. {can('PEOPLE_VIEW') && <Link to={'/pessoas/' + c.employeeId}>Abrir o cadastro em Pessoas</Link>}</p>}
+        <ErrorNote error={move.error ?? remove.error ?? undo.error} />
+        {c.employeeId && <p className="note">Contratado. {can('PEOPLE_VIEW') && <Link to={'/pessoas/' + c.employeeId}>Abrir o cadastro em Pessoas</Link>} {can('PEOPLE_EDIT') && <Button kind="quiet" busy={undo.isPending} onClick={() => confirm(`${c.name} não vai entrar na empresa? O cadastro fica como não admitido, a posição volta a ficar aberta e o processo de admissão é cancelado.`) && undo.mutate(undefined)}>Desfazer a contratação</Button>}</p>}
         <div className="split">
           <section className="panel">
-            {c.stage !== 'HIRED' && <Select label="Etapa" options={Object.entries(STAGE).filter(([k]) => k !== 'HIRED')} value={c.stage} disabled={move.isPending} onChange={(e) => move.mutate(e.target.value)} />}
-            <dl className="sheet">{([['E-mail', c.email], ['Telefone', c.phone], ['Como chegou', c.origin], ['Recebido em', formatDateTime(c.createdAt)]] as const).filter(([, x]) => x).map(([k, x]) => <div key={k}><dt>{k}</dt><dd>{x}</dd></div>)}</dl>
+            {c.stage !== 'HIRED' && <Select label="Etapa" options={Object.entries(STAGE).filter(([k]) => k !== 'HIRED')} value={stage ?? c.stage} onChange={(e) => setStage(e.target.value as Stage)} />}
+            {stage && stage !== c.stage && <form className="setting" onSubmit={(e) => { e.preventDefault(); move.mutate(undefined) }}>
+              <Field label={stage === 'REJECTED' || stage === 'WITHDRAWN' ? 'Motivo' : 'Comentário'} hint="Opcional. Fica na conversa, e o candidato pode pedir para ver.">{(ids) => <textarea rows={2} maxLength={2000} value={note} onChange={(e) => setNote(e.target.value)} {...ids} />}</Field>
+              <div className="actions"><Button type="submit" kind="primary" busy={move.isPending}>Passar para {STAGE[stage].toLowerCase()}</Button><Button kind="quiet" onClick={() => setStage(undefined)}>Desfazer</Button></div></form>}
+            <dl className="sheet">{([['E-mail', c.email && <a href={'mailto:' + c.email}>{c.email}</a>], ['Telefone', c.phone && <a href={'tel:' + c.phone.replace(/[^+\d]/g, '')}>{c.phone}</a>], ['Como chegou', c.origin], ['Recebido em', formatDateTime(c.createdAt)]] as const).filter(([, x]) => x).map(([k, x]) => <div key={k}><dt>{k}</dt><dd>{x}</dd></div>)}</dl>
             <h2>Conversa</h2>
             <ol className="history">{events.map((e, i) => <li key={i}><p className="prose">{e.kind === 'CREATED' ? 'Candidato adicionado' : e.kind === 'STAGE' ? <>Passou para <b>{e.body}</b></> : e.body}</p><small>{e.actor} · <time title={formatDateTime(e.createdAt)}>{ago(e.createdAt)}</time></small></li>)}</ol>
             <form onSubmit={(e) => { e.preventDefault(); send.mutate(undefined) }}>
@@ -168,8 +176,8 @@ export function CandidatePage() {
           </section>
           <div>
             <DocumentsPanel owner={{ candidateId: c.id }} canAdd categoryName="Currículo" />
-            <section className="panel"><h2>Excluir</h2><p className="muted">Apaga os dados, a conversa e os arquivos deste candidato.{c.employeeId && ' O cadastro em Pessoas não muda.'}</p>
-              <p><Button kind="danger" busy={remove.isPending} onClick={() => confirm(`Excluir ${c.name} e os arquivos? Não dá para desfazer.`) && remove.mutate('')}>Excluir candidato</Button></p></section>
+            {can('RECRUITING_DELETE') && <section className="panel"><h2>Excluir</h2><p className="muted">Apaga os dados, a conversa e os arquivos deste candidato.{c.employeeId && ' O cadastro em Pessoas não muda.'}</p>
+              <p><Button kind="danger" busy={remove.isPending} onClick={() => confirm(`Excluir ${c.name} e os arquivos? Não dá para desfazer.`) && remove.mutate('')}>Excluir candidato</Button></p></section>}
           </div>
         </div>
         {dialog === 'edit' && <CandidateForm vacancyId={v.id} candidate={c} onClose={() => setDialog(undefined)} />}
@@ -182,19 +190,25 @@ export function CandidatePage() {
 function HireDialog({ candidate, vacancy, onClose }: { candidate: Candidate; vacancy: Vacancy; onClose: () => void }) {
   const can = useCan()
   const navigate = useNavigate()
-  const templates = useApi<{ id: string; name: string; active: boolean }[]>('/process-templates', can('TASKS_MANAGE'))
-  const form = useForm({ defaultValues: { hiredOn: '', templateId: '' } })
-  const save = useSave((v: { hiredOn: string; templateId: string; sameName: boolean }) => api<{ employeeId: string }>('POST', `/candidates/${candidate.id}/hire`, { ...v, templateId: v.templateId || null }), 'Contratação registrada.',
+  const templates = useApi<{ id: string; name: string; active: boolean; fields: CustomField[] }[]>('/process-templates', can('TASKS_MANAGE'))
+  const [v, setV] = useState({ hiredOn: '', templateId: '', fields: {} as Record<string, string> })
+  const [returning, setReturning] = useState(false)
+  const [person, setPerson] = useState<{ id: string; name: string }>()
+  const template = templates.data?.find((t) => t.id === v.templateId)
+  const save = useSave((sameName: boolean) => api<{ employeeId: string }>('POST', `/candidates/${candidate.id}/hire`, { ...v, templateId: v.templateId || null, sameName, employeeId: returning ? person!.id : null }), 'Contratação registrada.',
     (r) => { onClose(); if (can('PEOPLE_VIEW')) navigate('/pessoas/' + r.employeeId) })
-  const twin = save.error instanceof ApiError && save.error.status === 409 && save.error.message.includes('confirme')
+  const twin = !returning && save.error instanceof ApiError && save.error.status === 409 && save.error.message.includes('confirme')
   return (
     <Dialog title={`Contratar ${candidate.name}`} onClose={onClose}>
-      <form onSubmit={form.handleSubmit((v) => save.mutate({ ...v, sameName: twin }))}>
-        <p>Cria o cadastro em Pessoas{[vacancy.position, vacancy.department, vacancy.unit].some(Boolean) && `, com ${[vacancy.position, vacancy.department, vacancy.unit].filter(Boolean).join(', ')}`}. Os documentos vão junto.</p>
-        <Input label="Admissão" type="date" required {...form.register('hiredOn')} />
-        {templates.data && <Select label="Iniciar processo" empty="Nenhum" options={templates.data.filter((t) => t.active).map((t) => [t.id, t.name])} value={form.watch('templateId')} {...form.register('templateId')} />}
+      <form onSubmit={(e) => { e.preventDefault(); save.mutate(twin) }}>
+        <p>{returning ? 'Atualiza o cadastro que já existe' : 'Cria o cadastro em Pessoas'}{[vacancy.position, vacancy.department, vacancy.unit].some(Boolean) && `, com ${[vacancy.position, vacancy.department, vacancy.unit].filter(Boolean).join(', ')}`}. Os documentos vão junto.</p>
+        {can('PEOPLE_VIEW') && <label className="toggle"><input type="checkbox" checked={returning} onChange={(e) => setReturning(e.target.checked)} />Já trabalhou aqui e está voltando</label>}
+        {returning && <PersonPicker label="Cadastro anterior" hint="O vínculo anterior continua no histórico." value={person} onChange={setPerson} />}
+        <Input label="Admissão" type="date" required value={v.hiredOn} onChange={(e) => setV({ ...v, hiredOn: e.target.value })} />
+        {templates.data && <Select label="Iniciar processo" empty="Nenhum" options={templates.data.filter((t) => t.active).map((t) => [t.id, t.name])} value={v.templateId} onChange={(e) => setV({ ...v, templateId: e.target.value })} />}
+        {template && <FieldInputs fields={template.fields} values={v.fields} onChange={(fields) => setV({ ...v, fields })} />}
         <ErrorNote error={save.error} />
-        <div className="form-actions"><Button type="submit" kind="primary" busy={save.isPending}>{twin ? 'É outra pessoa, contratar' : 'Contratar'}</Button><Button kind="quiet" onClick={onClose}>Cancelar</Button></div>
+        <div className="form-actions"><Button type="submit" kind="primary" disabled={returning && !person} busy={save.isPending}>{twin ? 'É outra pessoa, contratar' : 'Contratar'}</Button><Button kind="quiet" onClick={onClose}>Cancelar</Button></div>
       </form>
     </Dialog>
   )

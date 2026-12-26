@@ -6,7 +6,7 @@ import { ago, formatDate, formatDateTime, formatValue, METHOD, STATUS, statusTon
 import { Button, Dialog, ErrorNote, Input, Loaded, PageHead, Select, SourceTag, Status, toast } from '../ui'
 import { DocumentsPanel } from './Documents'
 import { PersonWork } from './Tasks'
-import { FIELDS, PersonPicker, PLACEMENT, SourceSelect, toApi, ValueInput } from './People'
+import { FIELDS, PersonPicker, PLACEMENT, Reasons, SourceSelect, toApi, ValueInput } from './People'
 
 type Revealed = Record<string, Record<string, string>>
 
@@ -79,7 +79,7 @@ function Detail({ person }: { person: Person }) {
         </section>
         <div>
           {can('TASKS_USE') && <PersonWork person={{ id: person.id, name: person.fullName }} />}
-          {can('DOCUMENTS_VIEW') && <DocumentsPanel owner={{ employeeId: person.id }} canAdd={can('DOCUMENTS_MANAGE') && !gone} />}
+          {can('DOCUMENTS_VIEW') && <DocumentsPanel owner={{ employeeId: person.id }} of={person.fullName} canAdd={(can('DOCUMENTS_ATTACH') || can('DOCUMENTS_MANAGE')) && !gone} />}
           <section className="panel">
             <h2>Matrículas nos sistemas</h2>
             {person.externalIds.length === 0 && <p className="muted">Nenhum sistema ligado a este cadastro.</p>}
@@ -92,12 +92,12 @@ function Detail({ person }: { person: Person }) {
             {can('PEOPLE_EDIT') && <Button onClick={() => setLinking(true)}>Vincular matrícula</Button>}
             {can('PEOPLE_EDIT') && can('PEOPLE_RESOLVE') && <> <Button onClick={() => setMerging(true)}>Juntar cadastro repetido</Button></>}
           </section>
-          {(person.periods.length > 1 || person.placements.length > 1) && (
+          {(person.periods.length > 0 || person.placements.length > 1) && (
             <section className="panel">
               <h2>Trajetória</h2>
               <ul className="history">
                 {person.placements.map((p) => <li key={'l' + p.startsOn}><p>{[p.position, p.department, p.unit, p.costCenter].filter(Boolean).join(', ') || 'Sem lotação informada'}</p><small>{p.startsOn ? `Desde ${formatDate(p.startsOn)}` : 'Desde o início'}</small></li>)}
-                {person.periods.length > 1 && person.periods.map((p) => <li key={'v' + p.hiredOn}><p>Vínculo {p.hiredOn ? `de ${formatDate(p.hiredOn)}` : 'sem data de admissão'} {p.terminatedOn ? `até ${formatDate(p.terminatedOn)}` : 'até hoje'}</p></li>)}
+                {person.periods.map((p) => <li key={'v' + p.hiredOn}><p>Vínculo {p.hiredOn ? `de ${formatDate(p.hiredOn)}` : 'sem data de admissão'} {p.terminatedOn ? `até ${formatDate(p.terminatedOn)}` : 'até hoje'}</p></li>)}
               </ul>
             </section>
           )}
@@ -146,6 +146,7 @@ function EditField({ person, field, sources, revealed, onClose, onSaved }: { per
       <form onSubmit={form.handleSubmit((v) => save.mutate(v))}>
         <SourceSelect sources={sources} {...form.register('sourceId', { onChange: (e) => form.setValue('value', valueOf(e.target.value)) })} />
         <ValueInput field={field.field} value={form.watch('value')} {...form.register('value')} required={hidden} />
+        <Reasons />
         {placed && <Input label="Vale desde" type="date" required max={today()} hint="O dia em que a mudança passou a valer. Os números por departamento seguem esta data." {...form.register('effectiveOn')} />}
         {hidden ? <p className="field-hint">O valor atual está oculto. O que você digitar vai substituí-lo nesta fonte.</p> : <p className="field-hint">Deixe em branco para retirar o que esta fonte informou.</p>}
         {official && <p className="note">A fonte oficial deste campo é {official.name}. Se ela já informou um valor, ele continua valendo.</p>}

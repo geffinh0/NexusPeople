@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { api, saveFile, useApi, useCan, useSave, useStructure, type Source } from '../api'
-import { ago, formatDateTime, formatValue, plural, STATUS, STATUS_INPUT } from '../format'
+import { ago, formatDateTime, formatValue, plural, STATUS, STATUS_INPUT, today } from '../format'
 import { Button, Empty, ErrorNote, Input, Loaded, PageHead, Select, SourceTag, Status } from '../ui'
 import { FIELDS } from './People'
 
@@ -117,13 +117,14 @@ function Review({ id }: { id: string }) {
   const [only, setOnly] = useState<Outcome | null>(null)
   const [page, setPage] = useState(0)
   const [save, setSave] = useState(true)
+  const [month, setMonth] = useState(today().slice(0, 7))
   const [revealed, setRevealed] = useState<Record<string, Record<string, string>>>({})
   const template = useRef<{ used: boolean }>(null)
   const query = useQuery({
     queryKey: ['import-preview', id, options, only, page], staleTime: Infinity, placeholderData: keepPreviousData,
     queryFn: () => api<Preview>('POST', `/imports/${id}/preview`, { options, only, page }),
   })
-  const run = useSave(() => api('POST', `/imports/${id}/run`, { options: options ?? query.data!.options, saveTemplate: save }), 'Importação concluída.')
+  const run = useSave(() => api('POST', `/imports/${id}/run`, { options: options ?? query.data!.options, saveTemplate: save, referenceMonth: Object.values((options ?? query.data!.options).columns).includes('SALARY') ? month : null }), 'Importação concluída.')
   const discard = useSave(() => api('POST', `/imports/${id}/discard`), 'Importação descartada.', () => navigate('/integracoes/importacoes'))
   const reveal = useSave((v: { options: Options; lines: number[] }) => api<Record<string, Record<string, string>>>('POST', `/imports/${id}/sensitive`, v), undefined, (r) => setRevealed((old) => ({ ...old, ...r })))
   if (query.data && !template.current) template.current = { used: query.data.fromTemplate }
@@ -182,6 +183,7 @@ function Review({ id }: { id: string }) {
                     <div>
                       <p><b>{plural(ready, 'linha será importada', 'linhas serão importadas')}.</b> {left > 0 && `${plural(left, 'fica', 'ficam')} de fora e ${left === 1 ? 'aparece' : 'aparecem'} no resultado para corrigir.`}</p>
                       <label className="toggle"><input type="checkbox" checked={save} onChange={(e) => setSave(e.target.checked)} />Guardar este mapeamento para os próximos arquivos desta fonte</label>
+                      {Object.values(o.columns).includes('SALARY') && <Input label="Salários de qual mês" type="month" required value={month} max={today().slice(0, 7)} hint="O fechamento usa o salário que valia em cada mês." onChange={(e) => e.target.value && setMonth(e.target.value)} />}
                       <ErrorNote error={run.error} />
                     </div>
                     <Button kind="primary" disabled={ready === 0 || query.isPlaceholderData || query.isError} busy={run.isPending} onClick={() => run.mutate(undefined)}>{run.isPending ? 'Importando…' : 'Importar'}</Button>

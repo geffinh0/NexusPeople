@@ -31,7 +31,7 @@ function Open({ d, get }: { d: Doc; get: ReturnType<typeof useDocumentActions>['
 }
 
 /** Quadro de documentos na página de uma pessoa, processo ou candidato. */
-export function DocumentsPanel({ owner, canAdd, categoryName }: { owner: Owner; canAdd: boolean; categoryName?: string }) {
+export function DocumentsPanel({ owner, of, canAdd, categoryName }: { owner: Owner; of?: string; canAdd: boolean; categoryName?: string }) {
   const [key, id] = Object.entries(owner)[0]!
   const filter = { employeeId: 'employee', processId: 'process', candidateId: 'candidate' }[key]
   const query = useApi<{ items: Doc[]; total: number }>(`/documents?${filter}=${id}`)
@@ -56,13 +56,13 @@ export function DocumentsPanel({ owner, canAdd, categoryName }: { owner: Owner; 
       </Loaded>
       <ErrorNote error={actions.error} />
       {canAdd && <Button onClick={() => setAdding(true)}>Anexar documento</Button>}
-      {adding && <AddDocument owner={owner} categoryName={categoryName} onClose={() => setAdding(false)} />}
+      {adding && <AddDocument owner={owner} of={of} categoryName={categoryName} onClose={() => setAdding(false)} />}
       {editing && <DocumentDialog doc={editing} onClose={() => setEditing(undefined)} />}
     </section>
   )
 }
 
-export function AddDocument({ owner, category, categoryName, onClose }: { owner: Owner; category?: string; categoryName?: string; onClose: () => void }) {
+export function AddDocument({ owner, of, category, categoryName, onClose }: { owner: Owner; of?: string; category?: string; categoryName?: string; onClose: () => void }) {
   const categories = useCategories()
   const [external, setExternal] = useState(false)
   const [file, setFile] = useState<File>()
@@ -75,7 +75,7 @@ export function AddDocument({ owner, category, categoryName, onClose }: { owner:
     return api('POST', '/documents', body)
   }, 'Documento anexado.', onClose)
   return (
-    <Dialog title="Anexar documento" onClose={onClose}>
+    <Dialog title={of ? `Anexar documento de ${of}` : 'Anexar documento'} onClose={onClose}>
       <form onSubmit={form.handleSubmit((v) => save.mutate(v))}>
         <Select label="Categoria" required empty="Escolha…" options={categories.data?.filter((c) => c.active).map((c) => [c.id, c.name]) ?? []} value={chosen} {...form.register('categoryId')} />
         {external ? <Input label="Endereço do documento" type="url" required placeholder="https://" hint="O arquivo continua no outro sistema; aqui fica só o link." {...form.register('externalUrl')} />
@@ -141,6 +141,7 @@ export function Documents() {
       <div className="filters">
         <Select label="Mostrar" options={STATE} value={params.get('state') ?? 'all'} onChange={(e) => set('state', e.target.value === 'all' ? '' : e.target.value)} />
         <Select label="Categoria" empty="Todas" options={categories.data?.map((c) => [c.id, c.name]) ?? []} value={params.get('category') ?? ''} onChange={(e) => set('category', e.target.value)} />
+        {(params.get('department') || params.get('unit')) && <Button onClick={() => setParams((p) => { ['department', 'unit', 'page'].forEach((k) => p.delete(k)); return p })}>Só do departamento ou da unidade escolhida ×</Button>}
         {params.get('employee') && <Button onClick={() => set('employee', '')}>Só de uma pessoa ×</Button>}
       </div>
       <ErrorNote error={actions.error} />
@@ -186,18 +187,18 @@ export function MissingDocuments() {
         <Select label="Departamento" empty="Todos" options={options('DEPARTMENTS')} value={params.get('department') ?? ''} onChange={(e) => set('department', e.target.value)} />
         <Select label="Unidade" empty="Todas" options={options('UNITS')} value={params.get('unit') ?? ''} onChange={(e) => set('unit', e.target.value)} />
       </div>
-      <Loaded query={useApi<{ items: MissingRow[]; total: number }>('/documents/missing?' + params)}>
-        {({ items, total }) => total === 0 ? <Empty title={categories.data && required.length === 0 ? 'Nenhuma categoria é obrigatória' : 'Não falta nada'}>{categories.data && required.length === 0 && can('DOCUMENTS_MANAGE') && <Link to="/documentos/categorias">Escolher as obrigatórias</Link>}</Empty> : <>
+      <Loaded query={useApi<{ items: MissingRow[]; total: number; hidden: number }>('/documents/missing?' + params)}>
+        {({ items, total, hidden }) => <>{hidden > 0 && <p className="note">{hidden === 1 ? 'Uma categoria obrigatória é restrita' : `${hidden} categorias obrigatórias são restritas`} e o seu perfil não vê. O que falta nela{hidden > 1 && 's'} não aparece aqui.</p>}{total === 0 ? <Empty title={categories.data && required.length === 0 && !hidden ? 'Nenhuma categoria é obrigatória' : hidden ? 'Não falta nada do que você pode ver' : 'Não falta nada'}>{categories.data && required.length === 0 && can('DOCUMENTS_MANAGE') && <Link to="/documentos/categorias">Escolher as obrigatórias</Link>}</Empty> : <>
           <p className="count">{plural(total, 'pendência', 'pendências')}</p>
           <div className="table-wrap"><table>
             <thead><tr><th>Colaborador</th><th>Departamento</th><th>Falta</th><th><span className="sr">Ações</span></th></tr></thead>
             <tbody>{items.map((m) => <tr key={m.employeeId + m.categoryId}><td><Link to={'/pessoas/' + m.employeeId}>{m.employee}</Link></td><td>{m.department ?? '—'}</td><td>{m.category}</td>
-              <td className="row-actions">{can('DOCUMENTS_MANAGE') && <Button kind="quiet" aria-label={`Anexar ${m.category} de ${m.employee}`} onClick={() => setAdding(m)}>Anexar</Button>}</td></tr>)}</tbody>
+              <td className="row-actions">{(can('DOCUMENTS_ATTACH') || can('DOCUMENTS_MANAGE')) && <Button kind="quiet" aria-label={`Anexar ${m.category} de ${m.employee}`} onClick={() => setAdding(m)}>Anexar</Button>}</td></tr>)}</tbody>
           </table></div>
           <Pager page={Number(params.get('page') ?? 0)} total={total} onPage={(n) => set('page', n ? String(n) : '')} />
-        </>}
+        </>}</>}
       </Loaded>
-      {adding && <AddDocument owner={{ employeeId: adding.employeeId }} category={adding.categoryId} onClose={() => setAdding(undefined)} />}
+      {adding && <AddDocument owner={{ employeeId: adding.employeeId }} of={adding.employee} category={adding.categoryId} onClose={() => setAdding(undefined)} />}
     </>
   )
 }

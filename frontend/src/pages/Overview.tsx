@@ -12,7 +12,7 @@ interface Counts { active: number; onLeave: number; terminated: number; upcoming
 interface Movement { first: string; last: string; opening: number; closing: number; hires: number; terminations: number; turnover: number | null; terminationRate: number | null }
 interface Group extends Omit<Movement, 'first' | 'last'> { id: string | null; name: string | null }
 interface Analytics { total: Movement; months: Movement[]; groups: Record<'UNIT' | 'DEPARTMENT' | 'POSITION', Group[]>; undated: number }
-interface Payroll { total: number | null; people: number; withoutSalary: number; departments: { id: string | null; name: string | null; people: number; total: number }[] }
+interface Payroll { total: number | null; people: number; withoutSalary: number; departments: { id: string | null; name: string | null; people: number; total: number }[]; hidden: 'SMALL' | 'UNIT' | null }
 interface Definition { widgets: string[]; period: string; from?: string; to?: string; department?: string; unit?: string }
 export interface View<D> { id: string; name: string; shared: boolean; mine: boolean; owner: string | null; definition: D }
 
@@ -203,10 +203,11 @@ function Headline({ definition, people }: Scope) {
 
 function Attention({ definition, people }: Scope) {
   const can = useCan()
+  const place = query({ department: definition.department, unit: definition.unit })
   const sources = useApi<Source[]>('/sources', can('SOURCES_VIEW'))
   const imports = useApi<{ id: string; fileName: string; sourceId: string; status: string; mine: boolean; failed: number; pending: number }[]>('/imports', can('IMPORTS_RUN'))
   const due = useApi<Due[]>('/people/due?' + query({ days: '30', department: definition.department, unit: definition.unit }))
-  const documents = useApi<{ expired: number; expiring: number; missing: number }>('/documents/summary', can('DOCUMENTS_VIEW')).data ?? { expired: 0, expiring: 0, missing: 0 }
+  const documents = useApi<{ expired: number; expiring: number; missing: number }>('/documents/summary?' + place, can('DOCUMENTS_VIEW')).data ?? { expired: 0, expiring: 0, missing: 0 }
   const stale = sources.data?.filter((s) => s.active && s.stale) ?? []
   const late = due.data?.filter((d) => d.date < today()).length ?? 0
   // Só o arquivo mais recente de cada fonte: o anterior já foi substituído.
@@ -221,9 +222,9 @@ function Attention({ definition, people }: Scope) {
             {c.conflicts > 0 && <li><Link to={people({ conflicts: 'true' })}><b>{plural(c.conflicts, 'colaborador com divergência', 'colaboradores com divergência')}</b><span>As fontes informam valores diferentes e falta decidir qual vale.</span></Link></li>}
             {c.incomplete > 0 && <li><Link to={people({ incomplete: 'true' })}><b>{plural(c.incomplete, 'cadastro incompleto', 'cadastros incompletos')}</b><span>Falta CPF, admissão, unidade, departamento ou cargo.</span></Link></li>}
             {!!due.data?.length && <li><Link to={'/pessoas/vencimentos?' + query({ days: '30', department: definition.department, unit: definition.unit })}><b>{plural(due.data.length, 'vencimento', 'vencimentos')} até daqui a 30 dias</b><span>Experiência, férias, exames e retornos.{late > 0 && ` ${late === 1 ? 'Um já passou' : `${late} já passaram`} da data.`}</span></Link></li>}
-            {documents.expired > 0 && <li><Link to="/documentos?state=expired"><b>{plural(documents.expired, 'documento vencido', 'documentos vencidos')}</b><span>De quem está no quadro. Anexe a versão nova.</span></Link></li>}
-            {documents.expiring > 0 && <li><Link to="/documentos?state=expiring"><b>{plural(documents.expiring, 'documento vence', 'documentos vencem')} em 30 dias</b></Link></li>}
-            {documents.missing > 0 && <li><Link to="/documentos/faltam"><b>{plural(documents.missing, 'documento obrigatório falta', 'documentos obrigatórios faltam')}</b><span>Veja de quem e anexe.</span></Link></li>}
+            {documents.expired > 0 && <li><Link to={'/documentos?state=expired&' + place}><b>{plural(documents.expired, 'documento vencido', 'documentos vencidos')}</b><span>De quem está no quadro. Anexe a versão nova.</span></Link></li>}
+            {documents.expiring > 0 && <li><Link to={'/documentos?state=expiring&' + place}><b>{plural(documents.expiring, 'documento vence', 'documentos vencem')} em 30 dias</b></Link></li>}
+            {documents.missing > 0 && <li><Link to={'/documentos/faltam?' + place}><b>{plural(documents.missing, 'documento obrigatório falta', 'documentos obrigatórios faltam')}</b><span>Veja de quem e anexe.</span></Link></li>}
             {drafts.map((r) => <li key={r.id}><Link to={'/integracoes/importacoes/' + r.id}><b>A importação de {r.fileName} não foi concluída</b><span>O arquivo foi enviado, mas nada foi gravado ainda.</span></Link></li>)}
             {latest.map((r) => <li key={r.id}><Link to={'/integracoes/importacoes/' + r.id}><b>{plural(r.failed + r.pending, 'linha ficou', 'linhas ficaram')} de fora em {r.fileName}</b><span>Veja os motivos e envie o arquivo corrigido.</span></Link></li>)}
             {stale.map((s) => <li key={s.id}><Link to="/integracoes"><b>{s.name} está desatualizada</b><span>Último recebimento {ago(s.lastReceivedAt!)}; o esperado é a cada {plural(s.freshnessDays!, 'dia', 'dias')}.</span></Link></li>)}
@@ -238,7 +239,7 @@ function PayrollCard({ definition }: { definition: Definition }) {
   return (
     <Loaded query={useApi<Payroll>('/analytics/payroll?' + query({ department: definition.department, unit: definition.unit }))}>
       {(p) => (
-        <ChartCard title="Salários por departamento" note={<>{p.total === null ? 'O total não aparece com menos de 3 pessoas, para não revelar o salário de ninguém.' : <>{reais(p.total)} por mês, {plural(p.people, 'pessoa', 'pessoas')}.</>} Soma dos salários-base de quem está no quadro hoje, sem encargos.{p.withoutSalary > 0 && ` ${plural(p.withoutSalary, 'pessoa está', 'pessoas estão')} sem salário informado.`}</>}
+        <ChartCard title="Salários por departamento" note={<>{p.total === null ? (p.hidden === 'UNIT' ? 'O custo é por departamento. Tire o filtro de unidade para ver.' : 'Não aparece para menos de 3 pessoas com salário, nem quando daria para descobrir o de alguém comparando os departamentos.') : <>{reais(p.total)} por mês, {plural(p.people, 'pessoa', 'pessoas')}.</>} Soma dos salários-base de quem está no quadro hoje, sem encargos.{p.withoutSalary > 0 && ` ${plural(p.withoutSalary, 'pessoa está', 'pessoas estão')} sem salário informado.`}</>}
           table={{ head: ['Departamento', 'Pessoas', 'Total'], rows: p.departments.map((d) => [d.name ?? 'Não informado', d.people, reais(d.total)]) }}>
           <BarList format={reais} items={p.departments.map((d) => ({ id: d.id ?? '-', name: d.name ?? 'Não informado', value: d.total, to: d.id ? '/pessoas?department=' + d.id : undefined }))} />
         </ChartCard>

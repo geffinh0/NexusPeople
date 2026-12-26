@@ -5,7 +5,7 @@ import { toast } from './ui'
 export type Permission =
   | 'PEOPLE_VIEW' | 'PEOPLE_EDIT' | 'PEOPLE_RESOLVE' | 'PEOPLE_SENSITIVE' | 'PAYROLL_TOTALS' | 'SOURCES_VIEW' | 'SOURCES_MANAGE' | 'IMPORTS_RUN' | 'REPORTS_EXPORT' | 'VIEWS_SHARE' | 'TASKS_USE' | 'TASKS_MANAGE' | 'AUTOMATIONS_MANAGE' | 'ASSISTANT_USE'
   | 'ORG_MANAGE' | 'USERS_VIEW' | 'USERS_MANAGE' | 'ROLES_MANAGE' | 'COMPANY_MANAGE' | 'AUDIT_VIEW' | 'PRIVACY_MANAGE'
-  | 'DOCUMENTS_VIEW' | 'DOCUMENTS_MANAGE' | 'DOCUMENTS_RESTRICTED' | 'RECRUITING_MANAGE'
+  | 'DOCUMENTS_VIEW' | 'DOCUMENTS_ATTACH' | 'DOCUMENTS_MANAGE' | 'DOCUMENTS_RESTRICTED' | 'RECRUITING_MANAGE' | 'RECRUITING_DELETE' | 'APPROVALS_DECIDE'
 
 export interface Session {
   user: { id: string; email: string; name: string; platformAdmin: boolean } | null
@@ -14,6 +14,8 @@ export interface Session {
   permissions: Permission[]
   scoped: boolean
   companies: { tenantId: string; company: string }[]
+  /** A sessão terminou no servidor; a página continua aberta para não perder o que foi digitado. */
+  expired?: boolean
 }
 export interface Source {
   id: string; name: string; vendor: string | null; category: string; method: string; freshnessDays: number | null
@@ -48,20 +50,29 @@ export class ApiError extends Error {
 
 const cookie = (name: string) => document.cookie.split('; ').find((c) => c.startsWith(name + '='))?.slice(name.length + 1)
 
+/** Envios que ficaram sem resposta. Repetir o mesmo envio usa a mesma chave, e o servidor não grava duas vezes. */
+const unanswered = new Map<string, string>()
+const bodyKey = (body: unknown) => (body instanceof FormData ? JSON.stringify([...body].map(([k, v]) => [k, v instanceof File ? [v.name, v.size, v.lastModified] : v])) : JSON.stringify(body))
+
 async function send(method: string, path: string, body?: unknown): Promise<Response> {
   let response: Response
+  const call = method === 'GET' ? '' : `${method} ${path} ${bodyKey(body)}`
+  const key = unanswered.get(call) ?? crypto.randomUUID()
   try {
     response = await fetch('/api' + path, {
       method,
       headers: {
         ...(body === undefined || body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
-        ...(method === 'GET' ? {} : { 'X-XSRF-TOKEN': cookie('XSRF-TOKEN') ?? '' }),
+        ...(method === 'GET' ? {} : { 'X-XSRF-TOKEN': cookie('XSRF-TOKEN') ?? '', 'Idempotency-Key': key }),
       },
       body: body === undefined || body instanceof FormData ? body : JSON.stringify(body),
     })
   } catch {
+    if (call) unanswered.set(call, key)
     throw new ApiError(0, 'Sem conexão com o servidor. Verifique a rede e tente de novo.')
   }
+  // 502 e 504 vêm do caminho até o servidor: ele pode ter gravado.
+  if (response.status === 502 || response.status === 504) { if (call) unanswered.set(call, key) } else unanswered.delete(call)
   if (response.ok) return response
   const text = await response.text()
   let detail: string | undefined
@@ -120,7 +131,16 @@ export function useSave<V, R = void>(run: (value: V) => Promise<R>, message?: st
 }
 const keyOf = (value: unknown) => JSON.stringify(value) ?? ''
 
-export const useSession = () => useApi<Session>('/session')
+export function useSession() {
+  const client = useQueryClient()
+  return useQuery({
+    queryKey: ['/session'],
+    queryFn: async () => {
+      const now = await api<Session>('GET', '/session'), before = client.getQueryData<Session>(['/session'])
+      return !now.user && before?.user ? { ...before, expired: true } : now
+    },
+  })
+}
 export function useCan() {
   const { data } = useSession()
   return (permission: Permission) => data?.permissions.includes(permission) ?? false

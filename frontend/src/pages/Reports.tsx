@@ -52,6 +52,7 @@ export function Reports() {
         {current?.mine && <Button kind="danger" busy={remove.isPending} onClick={() => confirm(`Excluir o relatório “${current.name}”?`) && remove.mutate(undefined)}>Excluir</Button>}
       </PageHead>
       <ErrorNote error={remove.error} />
+      {params.get('relatorio') && views.data && !current && <p className="note note-warn">Este relatório foi excluído ou não está mais compartilhado com você.</p>}
       <Loaded query={columns}>
         {(options) => (
           <div className="report-builder no-print">
@@ -74,10 +75,11 @@ export function Reports() {
         <Loaded query={result}>
           {(r) => (
             <section>
-              <div className="page-head"><p className="count">{grouped ? plural(r.total, 'grupo', 'grupos') : plural(r.total, 'colaborador', 'colaboradores')}{r.total > r.rows.length && `. Mostrando os primeiros ${r.rows.length}; a exportação traz todos.`}</p>
+              <div className="page-head"><p className="count">{grouped ? plural(r.total, 'grupo', 'grupos') : plural(r.total, 'colaborador', 'colaboradores')}{r.total > r.rows.length && `. Mostrando os primeiros ${r.rows.length}; ${can('REPORTS_EXPORT') ? 'a exportação traz todos' : 'filtre para ver os demais'}.`}</p>
                 <div className="actions no-print">
                   {can('REPORTS_EXPORT') && <><Button busy={file.isPending} onClick={() => file.mutate('XLSX')}>Baixar XLSX</Button><Button busy={file.isPending} onClick={() => file.mutate('CSV')}>Baixar CSV</Button></>}
                   {can('REPORTS_EXPORT') && r.total <= r.rows.length && <Button busy={printed.isPending} onClick={() => printed.mutate(undefined)}>Imprimir ou PDF</Button>}
+                  {!can('REPORTS_EXPORT') && <span className="muted">O seu perfil não exporta nem imprime relatórios.</span>}
                 </div></div>
               <ErrorNote error={file.error ?? printed.error ?? result.error} />
               {r.rows.length === 0 ? <Empty title="Nada corresponde a esses filtros" /> : (

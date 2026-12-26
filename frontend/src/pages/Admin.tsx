@@ -283,14 +283,14 @@ const ACTIONS: Record<string, string> = {
   PERSON_CREATED: 'Cadastrou colaborador', PERSON_CHANGED: 'Atualizou colaborador', PERSON_MERGED: 'Juntou cadastros repetidos', SENSITIVE_VIEWED: 'Consultou dados sensíveis', CONFLICT_RESOLVED: 'Resolveu divergência',
   PERSON_EXPORTED: 'Baixou os dados de uma pessoa', PERSON_ANONYMIZED: 'Anonimizou cadastro', PRIVACY_REQUEST_SAVED: 'Salvou pedido de titular',
   DOCUMENT_ADDED: 'Anexou documento', DOCUMENT_VERSION_ADDED: 'Enviou nova versão de documento', DOCUMENT_CHANGED: 'Alterou documento', DOCUMENT_DOWNLOADED: 'Baixou documento', DOCUMENT_DELETED: 'Excluiu documento', DOCUMENT_CATEGORY_SAVED: 'Salvou categoria de documento',
-  VACANCY_SAVED: 'Salvou vaga', CANDIDATE_ADDED: 'Adicionou candidato', CANDIDATE_CHANGED: 'Alterou candidato', CANDIDATE_HIRED: 'Contratou candidato', CANDIDATE_DELETED: 'Excluiu candidato',
+  VACANCY_SAVED: 'Salvou vaga', CANDIDATE_ADDED: 'Adicionou candidato', CANDIDATE_CHANGED: 'Alterou candidato', CANDIDATE_HIRED: 'Contratou candidato', CANDIDATE_DELETED: 'Excluiu candidato', HIRE_UNDONE: 'Desfez contratação', CANDIDATE_EXPORTED: 'Baixou os dados de um candidato',
   SETTINGS_CHANGED: 'Alterou regras da empresa', HOLIDAY_ADDED: 'Adicionou feriado', HOLIDAY_REMOVED: 'Removeu feriado', LOGIN_LINKED: 'Ligou conta externa', LOGIN_UNLINKED: 'Desligou conta externa',
   EXTERNAL_ID_LINKED: 'Vinculou matrícula', EXTERNAL_ID_UNLINKED: 'Desvinculou matrícula',
 }
 const MEMBER_STATUS = { ACTIVE: 'Ativo', INVITED: 'Convite enviado', DISABLED: 'Desativado' }
 const CODES: Record<string, string> = { OPEN: 'Em aberto', PAUSED: 'Pausada', FILLED: 'Preenchida', CANCELLED: 'Cancelada', DONE: 'Atendido', REFUSED: 'Negado', MICROSOFT: 'Microsoft 365', ...METHOD, ...MEMBER_STATUS, ...Object.fromEntries(FIELDS.map((f) => [f.field, f.label])) }
 const DETAILS: Record<string, string> = {
-  category: 'categoria', version: 'versão', restricted: 'restrita', required: 'obrigatória', vacancy: 'vaga', day: 'dia', calculateDeadlines: 'calcular prazos', trialFirstDays: '1º período de experiência', trialTotalDays: 'experiência total',
+  category: 'categoria', retentionYears: 'guarda', version: 'versão', restricted: 'restrita', required: 'obrigatória', vacancy: 'vaga', day: 'dia', calculateDeadlines: 'calcular prazos', trialFirstDays: '1º período de experiência', trialTotalDays: 'experiência total',
   blockSelfApproval: 'impedir aprovação própria', retentionEmployeeYears: 'anos de guarda de desligados', retentionCandidateMonths: 'meses de guarda de candidatos',
   name: 'nome', email: 'e-mail', role: 'perfil', status: 'situação', previousStatus: 'situação anterior', departments: 'departamentos', units: 'unidades', permissions: 'permissões',
   user: 'usuário', previousRole: 'perfil anterior', reach: 'acesso a', previousReach: 'acesso anterior a', filters: 'filtros', merged: 'cadastro reunido', month: 'mês',

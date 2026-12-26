@@ -4,7 +4,7 @@ import { Button, Empty, ErrorNote, Loaded, PageHead } from '../ui'
 
 interface Month {
   month: string; headcount: number; hires: number; terminations: number; closedBy: string | null; closedAt: string
-  payroll: { total: number | null; people: number; withoutSalary: number } | null
+  payroll: { total: number | null; people: number; withoutSalary: number; estimated: number | null } | null
 }
 
 const name = (month: string) => new Date(month.slice(0, 7) + '-15T12:00').toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' })
@@ -26,10 +26,10 @@ export function Months() {
   if (scoped) return <Empty title="O fechamento é da empresa toda"><p>O seu acesso é restrito a alguns departamentos ou unidades.</p></Empty>
   return (
     <>
-      <PageHead title="Fechamento do mês" lead="Guarda o quadro e o total de salários como estão hoje, para comparar os meses. O total é sempre o de agora: feche o mês antes de importar a folha seguinte. Correções posteriores no cadastro não mudam o que foi guardado.">
+      <PageHead title="Fechamento do mês" lead="Guarda o quadro do fim do mês e o total dos salários que valiam nele, para comparar os meses. Reajuste informado depois não entra. Correções posteriores no cadastro não mudam o que foi guardado: feche de novo para atualizar.">
         {can('PAYROLL_TOTALS') && [previous(now), now].map((m) => <Button key={m} busy={close.isPending} onClick={() => {
           const closed = query.data?.some((x) => x.month.startsWith(m))
-          if (!closed || confirm(`${name(m)} já foi fechado. Substituir pelos números de agora?`)) close.mutate(m)
+          if (!closed || confirm(`${name(m)} já foi fechado. Calcular de novo, com o cadastro de agora?`)) close.mutate(m)
         }}>Fechar {name(m)}</Button>)}
       </PageHead>
       <ErrorNote error={close.error} />
@@ -45,7 +45,9 @@ export function Months() {
                   <td>{m.headcount.toLocaleString('pt-BR')}{before && <small>{change(m.headcount - before.headcount, String)}</small>}</td><td>{m.hires}</td><td>{m.terminations}</td>
                   {can('PAYROLL_TOTALS') && <td>{m.payroll?.total == null ? '—' : reais(m.payroll.total)}
                     {m.payroll?.total != null && before?.payroll?.total != null && <small>{change(m.payroll.total - before.payroll.total, reais)}</small>}
-                    {!!m.payroll?.withoutSalary && <small className="late">{m.payroll.withoutSalary} sem salário informado</small>}</td>}
+                    {!!m.payroll?.withoutSalary && <small className="late">{m.payroll.withoutSalary} sem salário informado</small>}
+                    {!!m.payroll?.estimated && <small title="O primeiro salário informado delas veio depois deste mês">{m.payroll.estimated} com o salário informado depois</small>}
+                    {m.payroll && m.payroll.estimated === null && <small>Salários do dia do fechamento</small>}</td>}
                   <td>{formatDateTime(m.closedAt)}<small>{m.closedBy}</small></td>
                 </tr>
               )

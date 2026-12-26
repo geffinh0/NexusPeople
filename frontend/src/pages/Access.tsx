@@ -2,8 +2,8 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState, type ReactNode } from 'react'
 import { useForm } from 'react-hook-form'
 import { Link, useNavigate } from 'react-router'
-import { api, useApi, useSave, useSession } from '../api'
-import { Button, ErrorNote, Input, Logo, PageHead, Select } from '../ui'
+import { api, useApi, useSave, useSession, type Session } from '../api'
+import { Button, Dialog, ErrorNote, Input, Logo, PageHead, Select } from '../ui'
 
 const Gate = ({ children }: { children: ReactNode }) => (
   <div className="gate">
@@ -40,6 +40,28 @@ export function Login() {
   )
 }
 
+/** A sessão terminou com a página aberta: entra de novo por cima dela, sem perder o que estava sendo preenchido. */
+export function SignInAgain({ session }: { session: Session }) {
+  const client = useQueryClient()
+  const [password, setPassword] = useState('')
+  const enter = useSave(async (secret: string) => {
+    await api('GET', '/session') // garante o cookie CSRF
+    await api('POST', '/session', { email: session.user!.email, password: secret })
+    if (session.tenantId && session.companies.length > 1) await api('PUT', '/session/company', { tenantId: session.tenantId })
+  }, undefined, () => client.invalidateQueries())
+  return (
+    <Dialog title="A sua sessão terminou" onClose={() => {}}>
+      <form onSubmit={(e) => { e.preventDefault(); enter.mutate(password) }}>
+        <p>Entre de novo para continuar de onde parou. O que está na página não se perdeu.</p>
+        <Input label="E-mail" type="email" autoComplete="username" readOnly value={session.user!.email} />
+        <Input label="Senha" type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
+        <ErrorNote error={enter.error} />
+        <div className="form-actions"><Button type="submit" kind="primary" busy={enter.isPending}>Continuar</Button><Button kind="quiet" onClick={() => location.assign('/')}>Entrar com outra conta</Button></div>
+      </form>
+    </Dialog>
+  )
+}
+
 export function AcceptInvitation() {
   // O token vem no fragmento da URL, que o navegador não envia ao servidor nem a outros sites.
   const [token] = useState(() => location.hash.slice(1))
@@ -50,6 +72,7 @@ export function AcceptInvitation() {
   const form = useForm({ defaultValues: { password: '' } })
   useEffect(() => {
     document.title = 'Convite · NEXUS PEOPLE'
+    if (!token) return setError(new Error('Este endereço está incompleto. Abra o link do convite inteiro, como você o recebeu.'))
     // A consulta da sessão garante o cookie CSRF antes do primeiro envio.
     api('GET', '/session').then(() => api<typeof invite>('POST', '/invitations/preview', { token })).then(setInvite, setError)
   }, [token])

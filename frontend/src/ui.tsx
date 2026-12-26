@@ -1,8 +1,9 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from 'react'
 
 export function Button({ kind = 'plain', busy, children, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { kind?: 'primary' | 'plain' | 'quiet' | 'danger'; busy?: boolean }) {
+  // Enquanto grava, o botão continua recebendo o foco: desabilitá-lo jogaria quem usa o teclado para o começo da página.
   return (
-    <button type="button" {...rest} className={`btn btn-${kind} ${rest.className ?? ''}`} disabled={rest.disabled || busy} aria-busy={busy}>
+    <button type="button" {...rest} className={`btn btn-${kind} ${rest.className ?? ''}`} aria-disabled={busy || undefined} aria-busy={busy} onClick={busy ? (e) => e.preventDefault() : rest.onClick}>
       {children}
     </button>
   )
@@ -23,7 +24,7 @@ export function Field({ label, hint, error, children }: FieldProps & { children:
 }
 
 export function Input({ label, hint, error, ...rest }: FieldProps & InputHTMLAttributes<HTMLInputElement>) {
-  return <Field {...{ label, hint, error }}>{(ids) => <input {...rest} {...ids} />}</Field>
+  return <Field {...{ label, hint, error }}>{(ids) => <input {...(rest.type === 'date' ? { max: '2200-12-31' } : {})} {...rest} {...ids} />}</Field>
 }
 
 export function Select({ label, hint, error, options, empty, ...rest }: FieldProps & SelectHTMLAttributes<HTMLSelectElement> & { options: [string, string][]; empty?: string }) {
@@ -56,7 +57,12 @@ export function CheckList({ legend, hint, options, value, onChange }: { legend: 
 
 export function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null)
+  const typed = useRef(false)
   const id = useId()
+  const leave = () => {
+    if (ref.current!.querySelector('[aria-busy=true]')) return // ainda gravando
+    if (!typed.current || confirm('Descartar o que foi digitado?')) onClose()
+  }
   // Antes da pintura na entrada e antes de sair da página no fim: assim o foco volta a quem abriu.
   useLayoutEffect(() => {
     const dialog = ref.current!, opener = document.activeElement
@@ -65,10 +71,10 @@ export function Dialog({ title, onClose, children }: { title: string; onClose: (
     return () => { dialog.close(); if (opener instanceof HTMLElement) opener.focus() }
   }, [])
   return (
-    <dialog ref={ref} aria-labelledby={id} onCancel={(e) => { e.preventDefault(); onClose() }}>
+    <dialog ref={ref} aria-labelledby={id} onInput={() => { typed.current = true }} onCancel={(e) => { if (e.target !== e.currentTarget) return; e.preventDefault(); leave() }}>
       <header>
         <h2 id={id}>{title}</h2>
-        <button type="button" className="close" aria-label="Fechar" onClick={onClose}>×</button>
+        <button type="button" className="close" aria-label="Fechar" onClick={leave}>×</button>
       </header>
       {children}
     </dialog>

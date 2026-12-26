@@ -18,11 +18,13 @@ const STATE = { OPEN: 'Em aberto', DONE: 'Atendido', REFUSED: 'Negado' }
 export function Privacy() {
   const [editing, setEditing] = useState<Request | 'new'>()
   const [exporting, setExporting] = useState(false)
+  const [candidate, setCandidate] = useState(false)
   const can = useCan()
   return (
     <>
       <PageHead title="Privacidade" lead="Pedidos de titulares pela LGPD e dados que já passaram do prazo de guarda.">
         {can('PEOPLE_SENSITIVE') && can('PEOPLE_VIEW') && <Button onClick={() => setExporting(true)}>Baixar dados de uma pessoa</Button>}
+        <Button onClick={() => setCandidate(true)}>Baixar dados de um candidato</Button>
         <Button kind="primary" onClick={() => setEditing('new')}>Registrar pedido</Button>
       </PageHead>
       <section className="stage">
@@ -41,6 +43,7 @@ export function Privacy() {
       <RetentionLists />
       {editing && <RequestForm request={editing === 'new' ? undefined : editing} onClose={() => setEditing(undefined)} />}
       {exporting && <ExportDialog onClose={() => setExporting(false)} />}
+      {candidate && <CandidateExport onClose={() => setCandidate(false)} />}
     </>
   )
 }
@@ -70,14 +73,54 @@ function RequestForm({ request: r, onClose }: { request?: Request; onClose: () =
 
 function ExportDialog({ onClose }: { onClose: () => void }) {
   const [person, setPerson] = useState<{ id: string; name: string }>()
-  const save = useSave(async () => saveFile(new Blob([JSON.stringify(await api('POST', `/privacy/people/${person!.id}/export`), null, 2)], { type: 'application/json' }), 'dados-pessoais.json'), 'Arquivo gerado.', onClose)
+  const [format, setFormat] = useState('html')
+  const save = useSave(async () => deliver(await api('POST', `/privacy/people/${person!.id}/export`), format), 'Arquivo gerado.', onClose)
   return (
     <Dialog title="Baixar dados de uma pessoa" onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); save.mutate(undefined) }}>
         <PersonPicker value={person} onChange={setPerson} />
+        <Format value={format} onChange={setFormat} />
         <p className="note">O arquivo traz tudo o que a plataforma guarda sobre a pessoa, inclusive CPF e salário. Confirme a identidade de quem pediu antes de enviar. A geração fica na auditoria.</p>
         <ErrorNote error={save.error} />
         <div className="form-actions"><Button type="submit" kind="primary" disabled={!person} busy={save.isPending}>Baixar</Button><Button kind="quiet" onClick={onClose}>Cancelar</Button></div>
+      </form>
+    </Dialog>
+  )
+}
+
+const Format = ({ value, onChange }: { value: string; onChange: (v: string) => void }) => (
+  <Select label="Formato" options={[['html', 'Para ler e imprimir'], ['json', 'Para levar a outro sistema']]} value={value} onChange={(e) => onChange(e.target.value)} />
+)
+
+function deliver(data: unknown, format: string) {
+  if (format === 'json') return saveFile(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), 'dados-pessoais.json')
+  const safe = (v: unknown) => String(v ?? '—').replace(/^(\d{4})-(\d\d)-(\d\d)(?:[T ](\d\d:\d\d).*)?$/, (_, y, m, d, t) => `${d}/${m}/${y}${t ? ' ' + t : ''}`).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`)
+  const label = (k: string) => safe(k.replace(/^./, (c) => c.toUpperCase()))
+  const show = (v: unknown): string => Array.isArray(v)
+    ? v.length === 0 ? '<p>Nada registrado.</p>' : v.map(show).join('')
+    : v && typeof v === 'object' ? `<dl>${Object.entries(v).filter(([, x]) => x !== null && x !== '').map(([k, x]) => `<dt>${label(k)}</dt><dd>${typeof x === 'object' ? show(x) : safe(x)}</dd>`).join('')}</dl>` : `<p>${safe(v)}</p>`
+  const body = Object.entries(data as Record<string, unknown>).map(([k, v]) => `<section><h2>${label(k)}</h2>${show(v)}</section>`).join('')
+  saveFile(new Blob([`<!doctype html><html lang="pt-BR"><meta charset="utf-8"><title>Dados pessoais</title><style>body{font:15px/1.5 system-ui,sans-serif;max-width:760px;margin:40px auto;padding:0 20px;color:#142726}h2{font-size:18px;margin:32px 0 8px}dl{display:grid;grid-template-columns:200px 1fr;gap:4px 16px;border-top:1px solid #d5dfdc;padding:12px 0;margin:0;break-inside:avoid}dt{color:#4d6260}dd{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}</style><h1>Dados pessoais</h1><p>Tudo o que a plataforma guarda sobre esta pessoa.</p>${body}</html>`], { type: 'text/html' }), 'dados-pessoais.html')
+}
+
+interface Found { id: string; name: string; vacancy: string; receivedOn: string }
+
+function CandidateExport({ onClose }: { onClose: () => void }) {
+  const [text, setText] = useState('')
+  const [chosen, setChosen] = useState('')
+  const [format, setFormat] = useState('html')
+  const found = useApi<Found[]>('/privacy/candidates?q=' + encodeURIComponent(text), text.trim().length > 1)
+  const save = useSave(async () => deliver(await api('POST', `/privacy/candidates/${chosen}/export`), format), 'Arquivo gerado.', onClose)
+  return (
+    <Dialog title="Baixar dados de um candidato" onClose={onClose}>
+      <form onSubmit={(e) => { e.preventDefault(); save.mutate(undefined) }}>
+        <Input label="Nome ou e-mail" type="search" value={text} onChange={(e) => { setText(e.target.value); setChosen('') }} />
+        {found.data && (found.data.length === 0 ? <p className="muted">Ninguém encontrado. Quem foi contratado está em Baixar dados de uma pessoa.</p>
+          : <Select label="Candidatura" required empty="Escolha…" options={found.data.map((c) => [c.id, `${c.name}, ${c.vacancy}, ${formatDate(c.receivedOn)}`])} value={chosen} onChange={(e) => setChosen(e.target.value)} />)}
+        <Format value={format} onChange={setFormat} />
+        <p className="note">Confirme a identidade de quem pediu antes de enviar. A geração fica na auditoria.</p>
+        <ErrorNote error={found.error ?? save.error} />
+        <div className="form-actions"><Button type="submit" kind="primary" disabled={!chosen} busy={save.isPending}>Baixar</Button><Button kind="quiet" onClick={onClose}>Cancelar</Button></div>
       </form>
     </Dialog>
   )
@@ -88,8 +131,8 @@ function RetentionLists() {
     <Loaded query={useApi<{ people: Expired[]; totalPeople: number; candidates: Expired[]; totalCandidates: number }>('/privacy/retention')}>
       {(r) => <>
         <ExpiredList title="Desligados fora do prazo de guarda" list={r.people} total={r.totalPeople} path="/privacy/people/anonymize" verb="Anonimizar" done="Cadastros anonimizados."
-          note="Anonimizar apaga nome, CPF, contatos, documentos e demais dados pessoais. Situação, datas e lotação ficam, sem nome, para os números não mudarem."
-          warn={(n) => `Anonimizar ${plural(n, 'cadastro', 'cadastros')}? Não dá para desfazer. Se uma fonte ainda enviar a pessoa, ela volta como um cadastro novo.`} link />
+          note="Anonimizar apaga nome, CPF, contatos, documentos e demais dados pessoais. O nome completo, o CPF e os contatos também saem de tarefas, conversas e outros textos. Situação, datas e lotação ficam, sem nome, para os números não mudarem."
+          warn={(n) => `Anonimizar ${plural(n, 'cadastro', 'cadastros')}? Não dá para desfazer.\n\nApelidos e nomes incompletos escritos em textos livres, e cópias de segurança antigas, não são alcançados.\n\nSe uma fonte ainda enviar a pessoa, ela volta como um cadastro novo.`} link />
         <ExpiredList title="Candidatos fora do prazo de guarda" list={r.candidates} total={r.totalCandidates} path="/privacy/candidates/delete" verb="Excluir" done="Candidatos excluídos."
           note="Excluir apaga os dados, a conversa e os arquivos." warn={(n) => `Excluir ${plural(n, 'candidato', 'candidatos')}? Não dá para desfazer.`} />
       </>}

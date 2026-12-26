@@ -94,7 +94,7 @@ export const FIELDS: { field: string; label: string; type: FieldType; sensitive?
   { field: 'HIRED_ON', label: 'Admissão', type: 'DATE' }, { field: 'TERMINATED_ON', label: 'Desligamento', type: 'DATE' },
   { field: 'UNIT', label: 'Unidade', type: 'REFERENCE', kind: 'UNITS' }, { field: 'DEPARTMENT', label: 'Departamento', type: 'REFERENCE', kind: 'DEPARTMENTS' },
   { field: 'POSITION', label: 'Cargo', type: 'REFERENCE', kind: 'POSITIONS' }, { field: 'COST_CENTER', label: 'Centro de custo', type: 'REFERENCE', kind: 'COST_CENTERS' },
-  { field: 'WORK_SCHEDULE', label: 'Jornada', type: 'TEXT' }, { field: 'SALARY', label: 'Salário', type: 'MONEY', sensitive: true },
+  { field: 'WORK_SCHEDULE', label: 'Jornada ou turno', type: 'TEXT' }, { field: 'SALARY', label: 'Salário', type: 'MONEY', sensitive: true },
   ...([
     ['Contato', [['PHONE', 'Telefone', 'TEXT'], ['BIRTH_DATE', 'Nascimento', 'DATE', true], ['EMERGENCY_CONTACT', 'Contato de emergência', 'TEXT', true], ['MANAGER', 'Gestor direto', 'TEXT']]],
     ['Prazos', [['TRIAL_FIRST_ENDS_ON', 'Fim do 1º período de experiência', 'DATE'], ['TRIAL_ENDS_ON', 'Fim da experiência', 'DATE'], ['VACATION_LIMIT', 'Limite para tirar férias', 'DATE'], ['VACATION_STARTS_ON', 'Início das férias marcadas', 'DATE'],
@@ -112,8 +112,10 @@ export function ValueInput({ field, ...rest }: { field: string } & React.InputHT
   if (spec.type === 'STATUS') return <Select label={spec.label} options={Object.entries(STATUS_INPUT)} {...rest} />
   if (spec.kind) return <Select label={spec.label} empty="Não informado" options={structure.data?.[spec.kind].filter((i) => i.active || i.id === rest.value || i.id === rest.defaultValue).map((i) => [i.id, i.name]) ?? []} {...rest} />
   return <Input label={spec.label} type={spec.type === 'DATE' ? 'date' : spec.type === 'EMAIL' ? 'email' : 'text'} inputMode={spec.type === 'MONEY' ? 'decimal' : spec.type === 'CPF' ? 'numeric' : undefined}
-    placeholder={spec.type === 'MONEY' ? '0,00' : undefined} autoComplete="off" {...rest} />
+    placeholder={spec.type === 'MONEY' ? '0,00' : undefined} autoComplete="off" list={field === 'TERMINATION_REASON' ? 'motivos' : undefined} {...rest} />
 }
+/** Motivos de saída mais comuns, para o relatório agrupar. Outros continuam aceitos. */
+export const Reasons = () => <datalist id="motivos">{['Pedido de demissão', 'Dispensa sem justa causa', 'Dispensa por justa causa', 'Acordo entre as partes', 'Fim do contrato de experiência', 'Fim de contrato por prazo determinado', 'Aposentadoria', 'Falecimento'].map((m) => <option key={m} value={m} />)}</datalist>
 
 export const toApi = (field: string, value: string) => (FIELDS.find((f) => f.field === field)!.type === 'MONEY' ? parseMoney(value) : value)
 
@@ -139,6 +141,13 @@ function NewPersonForm({ sources }: { sources: Source[] }) {
     sourceId, externalId, sameName, values: Object.fromEntries(Object.entries(raw).filter(([, v]) => v).map(([k, v]) => [k, toApi(k, v)])),
   }), 'Colaborador cadastrado.', ({ id }) => navigate('/pessoas/' + id))
   const fields = FIELDS.filter((f) => !f.sensitive || can('PEOPLE_SENSITIVE'))
+  const typed = form.formState.isDirty && !save.isSuccess
+  useEffect(() => {
+    if (!typed) return
+    const ask = (e: BeforeUnloadEvent) => e.preventDefault()
+    addEventListener('beforeunload', ask)
+    return () => removeEventListener('beforeunload', ask)
+  }, [typed])
   return (
     <form className="panel" onSubmit={form.handleSubmit((v) => save.mutate({ sameName: false, v }))}>
       <div className="grid">
@@ -154,7 +163,8 @@ function NewPersonForm({ sources }: { sources: Source[] }) {
       ))}
       <ErrorNote error={save.error} />
       <div className="form-actions"><Button type="submit" kind="primary" busy={save.isPending}>Cadastrar</Button>
-        {save.error instanceof ApiError && save.error.status === 409 && save.error.message.includes('confirme') && <Button onClick={form.handleSubmit((v) => save.mutate({ sameName: true, v }))}>É outra pessoa, cadastrar mesmo assim</Button>}<Link className="btn btn-quiet" to="/pessoas">Cancelar</Link></div>
+        {save.error instanceof ApiError && save.error.status === 409 && save.error.message.includes('confirme') && <Button onClick={form.handleSubmit((v) => save.mutate({ sameName: true, v }))}>É outra pessoa, cadastrar mesmo assim</Button>}<Link className="btn btn-quiet" to="/pessoas" onClick={(e) => { if (typed && !confirm('Descartar o que foi digitado?')) e.preventDefault() }}>Cancelar</Link></div>
+      <Reasons />
     </form>
   )
 }

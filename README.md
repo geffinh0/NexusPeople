@@ -6,8 +6,8 @@ Camada que conecta os sistemas de RH que a empresa já usa. Visão, módulos e f
 
 - Fase 1, Fundação: autenticação, empresas isoladas, usuários e perfis, estrutura, fontes de dados, base do Data Hub (origem de cada dado, divergências, fonte oficial) e auditoria.
 - Fase 2, Importação: planilhas CSV e XLSX com reconhecimento de colunas, tradução de valores, prévia linha a linha, detecção de duplicidades, mapeamento guardado por fonte e histórico.
-- Fase 3, Dashboard e análises: painel com indicadores do quadro, filtros e período, painéis próprios e compartilhados, e relatórios com exportação em CSV, XLSX e PDF (pela impressão). Traz também vencimentos (experiência, férias, exames, retornos) e fechamento do mês, para comparar um com o outro. Absenteísmo e horas extras dependem de dados que as fontes ainda não enviam.
-- Fase 4, Central operacional: tarefas com prazo, subtarefas, participantes, comentários e repetição; processos a partir de modelos, com aprovações, campos restritos e prazos em dia útil; pedidos ao RH; carga da equipe; calendário e avisos dentro da plataforma. Anexar documentos fica para a gestão documental.
+- Fase 3, Dashboard e análises: painel com indicadores do quadro, filtros e período, painéis próprios e compartilhados, e relatórios com exportação em CSV, XLSX e PDF (pela impressão). Traz também vencimentos (experiência, férias, exames, retornos) e fechamento do mês, com os salários que valiam em cada competência. Absenteísmo e horas extras dependem de dados que as fontes ainda não enviam.
+- Fase 4, Central operacional: tarefas com prazo, subtarefas, participantes, comentários e repetição; processos a partir de modelos, com aprovações, campos restritos e prazos em dia útil; pedidos ao RH, com conversa e desistência; carga da equipe; calendário e avisos dentro da plataforma.
 - Fase 5, Conexões por API: endereço, credencial cifrada, páginas, teste, agendamento, novas tentativas, histórico e aviso de falha. Serve a qualquer API que devolva JSON; o que chega passa pela mesma conferência das planilhas. Sistemas da rede interna precisam estar em `NEXUS_INTERNAL_HOSTS`.
 - Fase 6, Automações: quando algo acontece (cadastro, mudança, data do colaborador, tarefa atrasada, processo encerrado, importação, falha de API, dia útil do mês), se atender às condições, cria tarefa, inicia processo ou avisa. Com histórico, sem repetição e com trava para cargas grandes.
 - Fase 6, Assistente: perguntas em português sobre quadro, turnover, tarefas, processos e integrações, respondidas com consultas feitas no acesso de quem pergunta. Propõe tarefas, que só existem se a pessoa confirmar. Vem desligado.
@@ -85,13 +85,14 @@ cd frontend && npm install && npm run dev   # http://localhost:5173
 
 - Importação: até 10 MB e 10 mil linhas por arquivo. O formato `.xls` antigo precisa ser salvo como `.xlsx`. O arquivo fica cifrado enquanto é rascunho (até 24 h) e é apagado ao concluir; reprocessar é enviar de novo, o que não duplica ninguém.
 - Uma pessoa com dois contratos ao mesmo tempo na mesma fonte ainda não é suportada: a importação aponta o caso em vez de adivinhar.
-- Feriados estaduais e municipais são cadastrados à mão, em Administração → Estrutura. Prazos já calculados não mudam quando um feriado é incluído.
+- Feriados estaduais e municipais são cadastrados à mão, em Administração → Estrutura. Prazos já calculados não mudam quando um feriado é incluído; os contados da admissão ou do desligamento acompanham a mudança dessas datas.
 - Prazos calculados são um ponto de partida: o de férias cobre só o primeiro ciclo, e nenhum considera afastamentos ou convenção coletiva.
 - Uma mudança de lotação é registrada a partir do dia em que passa a valer; não há agendamento para o futuro. Na importação, ela vale do dia do envio. O histórico de lotação anterior a esta versão não existe: vale a lotação que estava no cadastro.
 - Juntar cadastros repetidos não pode ser desfeito.
 - Não há "esqueci minha senha", segundo fator nem login corporativo. A base para o Microsoft 365 está pronta: veja o [roteiro](docs/login-microsoft-365.md).
 - Documentos: PDF, JPG, PNG, DOCX e XLSX de até 10 MB, sem antivírus. O conteúdo não é pesquisável.
 - Nada é apagado sozinho: ao fim do prazo de guarda, alguém confirma em Privacidade. Os prazos iniciais (5 anos para desligados, 12 meses para candidatos) precisam do aval do jurídico.
+- Anonimizar também retira de tarefas, conversas e outros textos o nome completo, o CPF e os contatos. Apelidos, nomes incompletos e nomes iguais ao de outra pessoa do cadastro ficam.
 - Uma pessoa anonimizada volta como cadastro novo se uma fonte continuar a enviá-la, e segue nas cópias de segurança antigas até elas vencerem.
 - Automações olham datas até três dias para trás se o servidor ficar parado.
 - A chave de cifra não tem rotação automática; o formato gravado já é versionado para permitir isso.

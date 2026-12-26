@@ -13,7 +13,7 @@ export const METHOD: Record<string, string> = {
 }
 export const STRUCTURE = { UNITS: 'Unidades', DEPARTMENTS: 'Departamentos', POSITIONS: 'Cargos', COST_CENTERS: 'Centros de custo' } as const
 
-const dateTime = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' })
+const dateTime = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short', timeZone: 'America/Sao_Paulo' })
 const relative = new Intl.RelativeTimeFormat('pt-BR', { numeric: 'auto' })
 const money = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' })
 
@@ -21,8 +21,8 @@ export const formatDateTime = (iso: string) => dateTime.format(new Date(iso))
 /** Datas sem hora não passam por Date, para não mudarem de dia com o fuso. */
 export const formatDate = (iso: string) => iso.split('-').reverse().join('/')
 
-/** O dia de hoje aqui, no formato das datas do cadastro. */
-export const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
+/** O dia de hoje no Brasil, no formato das datas do cadastro. */
+export const today = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Sao_Paulo' })
 
 export function ago(iso: string) {
   const minutes = Math.round((new Date(iso).getTime() - Date.now()) / 60000)

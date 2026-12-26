@@ -37,6 +37,7 @@ Segundo fator, bloqueio por local e senha passam a ser regra do Entra (Acesso Co
 - Para ligar uma conta, a intenção no cookie precisa estar presa à sessão que a iniciou.
 - Token da Microsoft não é guardado nem vai para log. A credencial fica só no `.env`.
 - O administrador geral continua entrando só com senha: é a porta de emergência se o Entra parar.
+- Quando a Microsoft virar a entrada oficial da empresa, a senha precisa poder ser desligada para quem não é administrador geral. Enquanto as duas valerem, a senha contorna o segundo fator e o bloqueio feitos no Entra.
 - Desativar alguém no Entra impede novos logins, mas não encerra sessões abertas aqui. Quem sai da empresa deve ser desativado também na plataforma, ou a duração da sessão aberta pela Microsoft deve ser reduzida.
 
 ## Testes que precisam existir
