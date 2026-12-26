@@ -1,0 +1,91 @@
+import { useQueryClient } from '@tanstack/react-query'
+import { useEffect, useState, type ReactNode } from 'react'
+import { useForm } from 'react-hook-form'
+import { Link, useNavigate } from 'react-router'
+import { api, useSave, useSession } from '../api'
+import { Button, ErrorNote, Input, Logo, PageHead } from '../ui'
+
+const Gate = ({ children }: { children: ReactNode }) => (
+  <div className="gate">
+    <div className="gate-brand">
+      <Logo />
+      <p>Folha, ponto, benefícios e planilhas continuam onde estão. Aqui você vê tudo junto e sabe de onde veio cada dado.</p>
+      <svg viewBox="0 0 400 260" aria-hidden="true">
+        {[40, 120, 200, 280, 360].map((x, i) => <g key={x}><path d={`M${x} 24 C ${x} 150, 200 90, 200 220`} /><circle cx={x} cy="24" r="7" style={{ fill: `var(--source-${i})` }} /></g>)}
+        <circle cx="200" cy="224" r="14" className="hub" />
+      </svg>
+    </div>
+    <main>{children}</main>
+  </div>
+)
+
+export function Login() {
+  const client = useQueryClient()
+  const form = useForm({ defaultValues: { email: '', password: '' } })
+  const [error, setError] = useState<unknown>()
+  useEffect(() => { document.title = 'Entrar · NEXUS PEOPLE' }, [])
+  return (
+    <Gate>
+      <form onSubmit={form.handleSubmit(async (v) => {
+        setError(undefined)
+        try { await api('POST', '/session', v); await client.resetQueries() } catch (e) { setError(e) }
+      })}>
+        <h1>Entrar</h1>
+        <Input label="E-mail" type="email" autoComplete="username" autoFocus required {...form.register('email')} />
+        <Input label="Senha" type="password" autoComplete="current-password" required {...form.register('password')} />
+        <ErrorNote error={error} />
+        <Button type="submit" kind="primary" busy={form.formState.isSubmitting}>Entrar</Button>
+      </form>
+    </Gate>
+  )
+}
+
+export function AcceptInvitation() {
+  // O token vem no fragmento da URL, que o navegador não envia ao servidor nem a outros sites.
+  const [token] = useState(() => location.hash.slice(1))
+  const client = useQueryClient()
+  const navigate = useNavigate()
+  const [invite, setInvite] = useState<{ company: string; email: string; name: string }>()
+  const [error, setError] = useState<unknown>()
+  const form = useForm({ defaultValues: { password: '' } })
+  useEffect(() => {
+    document.title = 'Convite · NEXUS PEOPLE'
+    // A consulta da sessão garante o cookie CSRF antes do primeiro envio.
+    api('GET', '/session').then(() => api<typeof invite>('POST', '/invitations/preview', { token })).then(setInvite, setError)
+  }, [token])
+  if (!invite) return <Gate><h1>Convite</h1>{error ? <><ErrorNote error={error} /><Link to="/">Ir para a entrada</Link></> : <p role="status">Carregando…</p>}</Gate>
+  return (
+    <Gate>
+      <form onSubmit={form.handleSubmit(async ({ password }) => {
+        setError(undefined)
+        try { await api('POST', '/invitations/accept', { token, password }); client.clear(); navigate('/', { replace: true }) } catch (e) { setError(e) }
+      })}>
+        <h1>Olá, {invite.name}</h1>
+        <p>Você foi convidado(a) para acessar <b>{invite.company}</b> com o e-mail {invite.email}.</p>
+        <input type="hidden" autoComplete="username" value={invite.email} readOnly />
+        <Input label="Senha" type="password" autoComplete="new-password" autoFocus required
+          hint="Crie uma senha com pelo menos 10 caracteres. Se você já usa o NEXUS PEOPLE em outra empresa, informe a senha que já tem." {...form.register('password')} />
+        <ErrorNote error={error} />
+        <Button type="submit" kind="primary" busy={form.formState.isSubmitting}>Aceitar convite</Button>
+      </form>
+    </Gate>
+  )
+}
+
+export function Account() {
+  const { data } = useSession()
+  const form = useForm({ defaultValues: { current: '', next: '' } })
+  const save = useSave((v: { current: string; next: string }) => api('PUT', '/session/password', v), 'Senha alterada. As outras sessões foram encerradas.', () => form.reset())
+  return (
+    <>
+      <PageHead title="Minha conta" lead={data?.user?.email} />
+      <form className="panel narrow" onSubmit={form.handleSubmit((v) => save.mutate(v))}>
+        <h2>Alterar senha</h2>
+        <Input label="Senha atual" type="password" autoComplete="current-password" required {...form.register('current')} />
+        <Input label="Nova senha" type="password" autoComplete="new-password" minLength={10} required hint="Pelo menos 10 caracteres." {...form.register('next')} />
+        <ErrorNote error={save.error} />
+        <Button type="submit" kind="primary" busy={save.isPending}>Alterar senha</Button>
+      </form>
+    </>
+  )
+}

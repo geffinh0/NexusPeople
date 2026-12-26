@@ -1,0 +1,24 @@
+package com.nexuspeople.access;
+
+public enum Permission {
+    PEOPLE_VIEW("Pessoas", "Consultar colaboradores"),
+    PEOPLE_EDIT("Pessoas", "Cadastrar e atualizar colaboradores"),
+    PEOPLE_RESOLVE("Pessoas", "Resolver divergências entre fontes"),
+    PEOPLE_SENSITIVE("Pessoas", "Ver e informar dados sensíveis (CPF, salário)"),
+    SOURCES_VIEW("Integrações", "Consultar fontes de dados"),
+    SOURCES_MANAGE("Integrações", "Gerenciar fontes e definir a fonte oficial de cada campo"),
+    ORG_MANAGE("Administração", "Gerenciar unidades, departamentos, cargos e centros de custo"),
+    USERS_VIEW("Administração", "Consultar usuários e perfis"),
+    USERS_MANAGE("Administração", "Convidar usuários e alterar acessos"),
+    ROLES_MANAGE("Administração", "Criar e editar perfis de acesso"),
+    COMPANY_MANAGE("Administração", "Editar dados da empresa"),
+    AUDIT_VIEW("Administração", "Consultar a auditoria de toda a empresa");
+
+    public final String group;
+    public final String label;
+
+    Permission(String group, String label) {
+        this.group = group;
+        this.label = label;
+    }
+}

@@ -1,0 +1,40 @@
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?preencha o .env}
+      NEXUS_DB_OWNER_PASSWORD: ${NEXUS_DB_OWNER_PASSWORD:?preencha o .env}
+      NEXUS_DB_APP_PASSWORD: ${NEXUS_DB_APP_PASSWORD:?preencha o .env}
+    volumes:
+      - db:/var/lib/postgresql/data
+      - ./infra/init-db.sh:/docker-entrypoint-initdb.d/init-db.sh:ro
+    healthcheck:
+      # Por TCP: durante a criação inicial o Postgres só atende pelo socket local.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
+      interval: 3s
+      retries: 20
+    restart: unless-stopped
+
+  api:
+    build: backend
+    environment:
+      NEXUS_DB_URL: jdbc:postgresql://db:5432/nexus
+      NEXUS_DB_OWNER_PASSWORD: ${NEXUS_DB_OWNER_PASSWORD}
+      NEXUS_DB_APP_PASSWORD: ${NEXUS_DB_APP_PASSWORD}
+      NEXUS_DATA_KEY: ${NEXUS_DATA_KEY:?preencha o .env}
+      NEXUS_COOKIE_SECURE: ${NEXUS_COOKIE_SECURE:-true}
+      NEXUS_BOOTSTRAP_EMAIL: ${NEXUS_BOOTSTRAP_EMAIL:-}
+      NEXUS_BOOTSTRAP_PASSWORD: ${NEXUS_BOOTSTRAP_PASSWORD:-}
+    depends_on:
+      db: { condition: service_healthy }
+    restart: unless-stopped
+
+  web:
+    build: frontend
+    ports:
+      - "127.0.0.1:8000:80"
+    depends_on: [api]
+    restart: unless-stopped
+
+volumes:
+  db:

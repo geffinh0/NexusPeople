@@ -1,0 +1,102 @@
+import { useState } from 'react'
+import { useForm } from 'react-hook-form'
+import { Link } from 'react-router'
+import { api, useApi, useCan, useSave, type Source } from '../api'
+import { ago, CATEGORY, METHOD, plural } from '../format'
+import { Button, Dialog, ErrorNote, Field, Input, Loaded, PageHead, Select, SourceTag, Status } from '../ui'
+
+export function Sources() {
+  const can = useCan()
+  const [editing, setEditing] = useState<Source | 'new'>()
+  return (
+    <>
+      <PageHead title="Fontes de dados" lead="Os sistemas e planilhas de onde vêm as informações da empresa.">
+        {can('SOURCES_MANAGE') && <Button kind="primary" onClick={() => setEditing('new')}>Registrar fonte</Button>}
+      </PageHead>
+      <Loaded query={useApi<Source[]>('/sources')}>
+        {(list) => (
+          <div className="table-wrap">
+            <table>
+              <thead><tr><th>Fonte</th><th>Categoria</th><th>Forma</th><th>Colaboradores</th><th>Último recebimento</th><th>Situação</th><th><span className="sr">Ações</span></th></tr></thead>
+              <tbody>
+                {list.map((s) => (
+                  <tr key={s.id}>
+                    <td><SourceTag id={s.id} name={s.name} /><small>{s.vendor ?? (s.builtin ? 'NEXUS PEOPLE' : '')}</small></td>
+                    <td>{CATEGORY[s.category]}</td><td>{METHOD[s.method]}</td>
+                    <td><Link to={'/pessoas?source=' + s.id}>{s.people.toLocaleString('pt-BR')}</Link></td>
+                    <td>{s.lastReceivedAt ? ago(s.lastReceivedAt) : 'Nada ainda'}{s.freshnessDays && <small>Esperado a cada {plural(s.freshnessDays, 'dia', 'dias')}</small>}</td>
+                    <td><Status tone={!s.active ? 'off' : s.stale ? 'warn' : 'ok'}>{!s.active ? 'Pausada' : s.stale ? 'Desatualizada' : 'Ativa'}</Status></td>
+                    <td>{!s.builtin && can('SOURCES_MANAGE') && <Button kind="quiet" aria-label={`Editar ${s.name}`} onClick={() => setEditing(s)}>Editar</Button>}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Loaded>
+      {editing && <SourceForm source={editing === 'new' ? undefined : editing} onClose={() => setEditing(undefined)} />}
+    </>
+  )
+}
+
+function SourceForm({ source, onClose }: { source?: Source; onClose: () => void }) {
+  const defaults = {
+    name: source?.name ?? '', vendor: source?.vendor ?? '', category: source?.category ?? 'PAYROLL', method: source?.method ?? 'FILE',
+    freshnessDays: source?.freshnessDays?.toString() ?? '', notes: source?.notes ?? '', active: source?.active ?? true,
+  }
+  const form = useForm({ defaultValues: defaults })
+  type Values = typeof defaults
+  const save = useSave((v: Values) => api(source ? 'PUT' : 'POST', '/sources' + (source ? '/' + source.id : ''), { ...v, freshnessDays: v.freshnessDays ? Number(v.freshnessDays) : null }), 'Fonte salva.', onClose)
+  return (
+    <Dialog title={source ? 'Editar fonte' : 'Registrar fonte'} onClose={onClose}>
+      <form onSubmit={form.handleSubmit((v) => save.mutate(v))}>
+        <Input label="Nome" required placeholder="Folha de pagamento" {...form.register('name')} />
+        <Input label="Fornecedor" {...form.register('vendor')} />
+        <div className="grid">
+          <Select label="Categoria" options={Object.entries(CATEGORY)} {...form.register('category')} />
+          <Select label="Como os dados chegam" options={Object.entries(METHOD)} {...form.register('method')} />
+        </div>
+        <Input label="Atualização esperada, em dias" type="number" min={1} max={3650} hint="Passado esse prazo sem receber dados, a fonte aparece como desatualizada." {...form.register('freshnessDays')} />
+        <Field label="Observações" hint="Não registre senhas nem chaves de acesso aqui.">{(ids) => <textarea rows={3} {...ids} {...form.register('notes')} />}</Field>
+        <label className="toggle"><input type="checkbox" {...form.register('active')} />Fonte ativa</label>
+        <ErrorNote error={save.error} />
+        <div className="form-actions"><Button type="submit" kind="primary" busy={save.isPending}>Salvar</Button><Button kind="quiet" onClick={onClose}>Cancelar</Button></div>
+      </form>
+    </Dialog>
+  )
+}
+
+export function Authorities() {
+  const can = useCan()
+  const sources = useApi<Source[]>('/sources')
+  const query = useApi<{ field: string; label: string; sensitive: boolean; sourceId: string | null }[]>('/authorities')
+  const save = useSave((v: { field: string; sourceId: string | null }) => api('PUT', '/authorities/' + v.field, { sourceId: v.sourceId }), 'Fonte oficial atualizada.')
+  return (
+    <>
+      <PageHead title="Fonte oficial por campo" lead="Quando duas fontes informam valores diferentes, vale o da fonte oficial. Sem fonte oficial, a divergência fica pendente até alguém decidir." />
+      <ErrorNote error={save.error} />
+      <Loaded query={query}>
+        {(list) => (
+          <div className="table-wrap narrow">
+            <table>
+              <thead><tr><th>Campo</th><th>Fonte oficial</th></tr></thead>
+              <tbody>
+                {list.map((a) => (
+                  <tr key={a.field}>
+                    <td><b>{a.label}</b>{a.sensitive && <small>Dado sensível</small>}</td>
+                    <td>
+                      <select aria-label={`Fonte oficial de ${a.label}`} disabled={!can('SOURCES_MANAGE') || save.isPending} value={a.sourceId ?? ''} onChange={(e) => save.mutate({ field: a.field, sourceId: e.target.value || null })}>
+                        <option value="">Nenhuma, decidir caso a caso</option>
+                        {sources.data?.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                      </select>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Loaded>
+    </>
+  )
+}

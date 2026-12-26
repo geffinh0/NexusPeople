@@ -1,0 +1,142 @@
+import { useQueryClient } from '@tanstack/react-query'
+import { useEffect, useState } from 'react'
+import { Link, Navigate, NavLink, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router'
+import { api, useCan, useSession, type Permission, type Session } from './api'
+import { AcceptInvitation, Account, Login } from './pages/Access'
+import { AuditLog, Company, Roles, Structure, Users } from './pages/Admin'
+import { Overview } from './pages/Overview'
+import { NewPerson, People } from './pages/People'
+import { PersonPage } from './pages/Person'
+import { Platform } from './pages/Platform'
+import { Authorities, Sources } from './pages/Sources'
+import { Empty, Loaded, Logo } from './ui'
+
+const ADMIN: [string, string, Permission | null][] = [
+  ['usuarios', 'Usuários', 'USERS_VIEW'], ['perfis', 'Perfis de acesso', 'USERS_VIEW'],
+  ['estrutura', 'Estrutura', 'ORG_MANAGE'], ['empresa', 'Empresa', 'COMPANY_MANAGE'], ['auditoria', 'Auditoria', 'AUDIT_VIEW'],
+]
+
+export function App() {
+  const session = useSession()
+  const path = useLocation().pathname
+  if (path === '/convite') return <AcceptInvitation />
+  return (
+    <Loaded query={session}>
+      {(s) => !s.user ? <Login /> : (
+        <Routes>
+          <Route element={<Shell session={s} />}>
+            <Route index element={<Home session={s} />} />
+            <Route path="pessoas" element={<Need permission="PEOPLE_VIEW"><People /></Need>} />
+            <Route path="pessoas/nova" element={<Need permission="PEOPLE_EDIT"><NewPerson /></Need>} />
+            <Route path="pessoas/:id" element={<Need permission="PEOPLE_VIEW"><PersonPage /></Need>} />
+            <Route path="integracoes" element={<Need permission="SOURCES_VIEW"><Tabs base="/integracoes" items={[['', 'Fontes de dados'], ['oficiais', 'Fonte oficial por campo']]} /></Need>}>
+              <Route index element={<Sources />} />
+              <Route path="oficiais" element={<Authorities />} />
+            </Route>
+            <Route path="administracao" element={<AdminTabs />}>
+              <Route path="usuarios" element={<Need permission="USERS_VIEW"><Users /></Need>} />
+              <Route path="perfis" element={<Need permission="USERS_VIEW"><Roles /></Need>} />
+              <Route path="estrutura" element={<Need permission="ORG_MANAGE"><Structure /></Need>} />
+              <Route path="empresa" element={<Need permission="COMPANY_MANAGE"><Company /></Need>} />
+              <Route path="auditoria" element={<Need permission="AUDIT_VIEW"><AuditLog path="/audit" /></Need>} />
+            </Route>
+            {s.user.platformAdmin && <Route path="plataforma" element={<Tabs base="/plataforma" items={[['', 'Empresas'], ['auditoria', 'Auditoria da plataforma']]} />}>
+              <Route index element={<Platform />} />
+              <Route path="auditoria" element={<AuditLog path="/platform/audit" />} />
+            </Route>}
+            <Route path="conta" element={<Account />} />
+            <Route path="*" element={<Empty title="Página não encontrada"><Link to="/">Voltar ao início</Link></Empty>} />
+          </Route>
+        </Routes>
+      )}
+    </Loaded>
+  )
+}
+
+function Home({ session }: { session: Session }) {
+  if (session.permissions.includes('PEOPLE_VIEW')) return <Overview />
+  if (session.tenantId) {
+    const first = ADMIN.find(([, , p]) => p && session.permissions.includes(p))
+    if (first) return <Navigate to={'/administracao/' + first[0]} replace />
+    if (session.permissions.includes('SOURCES_VIEW')) return <Navigate to="/integracoes" replace />
+  }
+  if (session.user?.platformAdmin) return <Navigate to="/plataforma" replace />
+  return <Empty title="O seu acesso ainda não tem permissões"><p>Peça a quem administra a empresa para revisar o seu perfil.</p></Empty>
+}
+
+function Need({ permission, children }: { permission: Permission; children: React.ReactNode }) {
+  return useCan()(permission) ? children : <Empty title="Você não tem acesso a esta área"><p>Se precisar dela, fale com quem administra a empresa.</p></Empty>
+}
+
+function AdminTabs() {
+  const can = useCan()
+  return <Tabs base="/administracao" items={ADMIN.filter(([, , p]) => !p || can(p)).map(([to, text]) => [to, text])} />
+}
+
+function Tabs({ base, items }: { base: string; items: [string, string][] }) {
+  return (
+    <>
+      <nav className="tabs" aria-label="Seções">
+        {items.map(([to, text]) => <NavLink key={to} to={to ? `${base}/${to}` : base} end>{text}</NavLink>)}
+      </nav>
+      <Outlet />
+    </>
+  )
+}
+
+function Shell({ session }: { session: Session }) {
+  const can = useCan()
+  const client = useQueryClient()
+  const navigate = useNavigate()
+  const location = useLocation()
+  const [open, setOpen] = useState(false)
+  useEffect(() => setOpen(false), [location])
+
+  const admin = ADMIN.find(([, , p]) => p && can(p))
+  const links = [
+    can('PEOPLE_VIEW') && ['/', 'Visão geral'],
+    can('PEOPLE_VIEW') && ['/pessoas', 'Pessoas'],
+    can('SOURCES_VIEW') && ['/integracoes', 'Integrações'],
+    admin && ['/administracao/' + admin[0], 'Administração'],
+    session.user!.platformAdmin && ['/plataforma', 'Plataforma'],
+  ].filter(Boolean) as [string, string][]
+
+  const reset = async () => { client.clear(); navigate('/') }
+  return (
+    <div className="shell">
+      <a className="skip" href="#conteudo">Ir para o conteúdo</a>
+      <aside className={open ? 'rail open' : 'rail'}>
+        <div className="rail-top">
+          <Link to="/" aria-label="Início"><Logo /></Link>
+          <button type="button" className="menu" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Fechar' : 'Menu'}</button>
+        </div>
+        <div className="rail-body">
+          {session.companies.length > 0 && (
+            <label className="company">
+              <span>Empresa</span>
+              {session.companies.length === 1 && session.tenantId ? <b>{session.companies[0]!.company}</b> : (
+                <select value={session.tenantId ?? ''} onChange={(e) => api('PUT', '/session/company', { tenantId: e.target.value }).then(reset)}>
+                  {!session.tenantId && <option value="">Escolha…</option>}
+                  {session.companies.map((c) => <option key={c.tenantId} value={c.tenantId}>{c.company}</option>)}
+                </select>
+              )}
+            </label>
+          )}
+          <nav aria-label="Principal">
+            {links.map(([to, text]) => {
+              const root = '/' + to.split('/')[1]
+              const active = root === '/' ? location.pathname === '/' : location.pathname.startsWith(root)
+              return <Link key={to} to={to} className={active ? 'active' : ''} aria-current={active ? 'page' : undefined}>{text}</Link>
+            })}
+          </nav>
+          <div className="me">
+            <b>{session.user!.name}</b>
+            <span>{session.roleName ?? (session.user!.platformAdmin ? 'Administrador geral' : '')}{session.scoped && ' · acesso restrito'}</span>
+            <div><Link to="/conta">Minha conta</Link><button type="button" onClick={() => api('DELETE', '/session').then(reset)}>Sair</button></div>
+          </div>
+        </div>
+      </aside>
+      <main id="conteudo"><Outlet /></main>
+    </div>
+  )
+}

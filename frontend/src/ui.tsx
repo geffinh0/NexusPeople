@@ -1,0 +1,140 @@
+import { useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from 'react'
+
+export function Button({ kind = 'plain', busy, children, ...rest }: ButtonHTMLAttributes<HTMLButtonElement> & { kind?: 'primary' | 'plain' | 'quiet' | 'danger'; busy?: boolean }) {
+  return (
+    <button type="button" {...rest} className={`btn btn-${kind} ${rest.className ?? ''}`} disabled={rest.disabled || busy} aria-busy={busy}>
+      {children}
+    </button>
+  )
+}
+
+interface FieldProps { label: string; hint?: ReactNode; error?: string }
+
+export function Field({ label, hint, error, children }: FieldProps & { children: (ids: { id: string; 'aria-describedby'?: string; 'aria-invalid'?: boolean }) => ReactNode }) {
+  const id = useId()
+  const note = error ?? hint
+  return (
+    <div className="field">
+      <label htmlFor={id}>{label}</label>
+      {children({ id, 'aria-describedby': note ? id + 'n' : undefined, 'aria-invalid': error ? true : undefined })}
+      {note && <p id={id + 'n'} className={error ? 'field-error' : 'field-hint'}>{note}</p>}
+    </div>
+  )
+}
+
+export function Input({ label, hint, error, ...rest }: FieldProps & InputHTMLAttributes<HTMLInputElement>) {
+  return <Field {...{ label, hint, error }}>{(ids) => <input {...rest} {...ids} />}</Field>
+}
+
+export function Select({ label, hint, error, options, empty, ...rest }: FieldProps & SelectHTMLAttributes<HTMLSelectElement> & { options: [string, string][]; empty?: string }) {
+  return (
+    <Field {...{ label, hint, error }}>
+      {(ids) => (
+        <select {...rest} {...ids}>
+          {empty !== undefined && <option value="">{empty}</option>}
+          {options.map(([value, text]) => <option key={value} value={value}>{text}</option>)}
+        </select>
+      )}
+    </Field>
+  )
+}
+
+export function CheckList({ legend, hint, options, value, onChange }: { legend: string; hint?: string; options: [string, string][]; value: string[]; onChange: (v: string[]) => void }) {
+  return (
+    <fieldset className="checklist">
+      <legend>{legend}</legend>
+      {hint && <p className="field-hint">{hint}</p>}
+      {options.map(([id, text]) => (
+        <label key={id}>
+          <input type="checkbox" checked={value.includes(id)} onChange={(e) => onChange(e.target.checked ? [...value, id] : value.filter((v) => v !== id))} />
+          {text}
+        </label>
+      ))}
+    </fieldset>
+  )
+}
+
+export function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+  const ref = useRef<HTMLDialogElement>(null)
+  const id = useId()
+  useEffect(() => {
+    const dialog = ref.current
+    dialog?.showModal()
+    return () => dialog?.close()
+  }, [])
+  return (
+    <dialog ref={ref} aria-labelledby={id} onCancel={(e) => { e.preventDefault(); onClose() }}>
+      <header>
+        <h2 id={id}>{title}</h2>
+        <button type="button" className="close" aria-label="Fechar" onClick={onClose}>×</button>
+      </header>
+      {children}
+    </dialog>
+  )
+}
+
+export const ErrorNote = ({ error }: { error: unknown }) =>
+  error ? <p role="alert" className="note note-error">{error instanceof Error ? error.message : String(error)}</p> : null
+
+export function Loaded<T>({ query, children }: { query: { data?: T; error: unknown; refetch: () => void }; children: (data: T) => ReactNode }) {
+  if (query.data !== undefined) return <>{children(query.data)}</>
+  if (query.error) return <div className="empty"><ErrorNote error={query.error} /><Button onClick={() => query.refetch()}>Tentar de novo</Button></div>
+  return <p className="loading" role="status">Carregando…</p>
+}
+
+export function Empty({ title, children }: { title: string; children?: ReactNode }) {
+  return <div className="empty"><h3>{title}</h3>{children}</div>
+}
+
+export const Status = ({ tone, children }: { tone: 'ok' | 'warn' | 'off'; children: ReactNode }) => <span className={`status status-${tone}`}>{children}</span>
+
+/** Marca de origem: cada fonte tem sempre a mesma cor em todo o produto. */
+export function SourceTag({ id, name }: { id: string; name: string }) {
+  let hash = 0
+  for (const c of id) hash = (hash * 31 + c.charCodeAt(0)) >>> 0
+  return <span className="source-tag"><i style={{ background: `var(--source-${hash % 6})` }} />{name}</span>
+}
+
+export function PageHead({ title, lead, children }: { title: string; lead?: ReactNode; children?: ReactNode }) {
+  useEffect(() => { document.title = `${title} · NEXUS PEOPLE` }, [title])
+  return (
+    <div className="page-head">
+      <div><h1>{title}</h1>{lead && <p>{lead}</p>}</div>
+      {children && <div className="actions">{children}</div>}
+    </div>
+  )
+}
+
+export function CopyLink({ url }: { url: string }) {
+  const [copied, setCopied] = useState(false)
+  return (
+    <div className="copy">
+      <input readOnly value={url} aria-label="Link do convite" onFocus={(e) => e.target.select()} />
+      <Button kind="primary" onClick={() => navigator.clipboard.writeText(url).then(() => setCopied(true))}>{copied ? 'Copiado' : 'Copiar link'}</Button>
+    </div>
+  )
+}
+
+let show: (message: string) => void = () => {}
+export const toast = (message: string) => show(message)
+export function Toaster() {
+  const [message, setMessage] = useState('')
+  useEffect(() => { show = setMessage }, [])
+  useEffect(() => {
+    if (!message) return
+    const timer = setTimeout(() => setMessage(''), 3500)
+    return () => clearTimeout(timer)
+  }, [message])
+  return <div className="toast" role="status">{message && <span>{message}</span>}</div>
+}
+
+export const Logo = () => (
+  <span className="logo">
+    <svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true">
+      <path d="M4 4c0 8 8 4 8 15M20 4c0 8-8 4-8 15M12 3v16" fill="none" stroke="currentColor" strokeWidth="1.7" opacity=".65" />
+      <circle cx="4" cy="4" r="2" fill="currentColor" /><circle cx="12" cy="3" r="2" fill="currentColor" /><circle cx="20" cy="4" r="2" fill="currentColor" />
+      <circle cx="12" cy="20" r="3" fill="var(--amber)" />
+    </svg>
+    <span>Nexus <b>People</b></span>
+  </span>
+)

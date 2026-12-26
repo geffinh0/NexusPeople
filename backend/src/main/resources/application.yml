@@ -1,0 +1,26 @@
+spring:
+  application.name: nexus-people
+  datasource:
+    url: ${NEXUS_DB_URL:jdbc:postgresql://localhost:5432/nexus}
+    username: nexus_app
+    password: ${NEXUS_DB_APP_PASSWORD}
+  flyway:
+    url: ${spring.datasource.url}
+    user: nexus_owner
+    password: ${NEXUS_DB_OWNER_PASSWORD}
+  jackson:
+    deserialization.fail-on-unknown-properties: true
+server:
+  port: ${PORT:8080}
+  # O proxy reverso informa o IP e o protocolo reais; só proxies de rede interna são aceitos.
+  forward-headers-strategy: native
+  error.include-message: never
+management:
+  endpoints.web.exposure.include: health
+nexus:
+  # 32 bytes em base64 (openssl rand -base64 32). Sem ela a aplicação não inicia.
+  data-key: ${NEXUS_DATA_KEY}
+  cookie-secure: ${NEXUS_COOKIE_SECURE:true}
+  bootstrap:
+    email: ${NEXUS_BOOTSTRAP_EMAIL:}
+    password: ${NEXUS_BOOTSTRAP_PASSWORD:}

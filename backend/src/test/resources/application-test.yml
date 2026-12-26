@@ -1,0 +1,13 @@
+# Banco descartável: o esquema é apagado e recriado a cada execução dos testes.
+spring:
+  datasource:
+    url: ${NEXUS_TEST_DB_URL:jdbc:postgresql://localhost:5432/nexus_test}
+    password: ${NEXUS_DB_APP_PASSWORD:dev-app}
+  flyway:
+    password: ${NEXUS_DB_OWNER_PASSWORD:dev-owner}
+    clean-disabled: false
+nexus:
+  data-key: AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=
+  bootstrap:
+    email: raiz@nexus.test
+    password: senha-da-raiz-123
