@@ -33,6 +33,40 @@ class AccessTest extends IntegrationTest {
     }
 
     @Test
+    void tokenCsrfNaoTrocaACadaRequisicao() throws Exception {
+        var response = mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/session").cookie(platform().session,
+                new jakarta.servlet.http.Cookie("XSRF-TOKEN", "token-em-uso"))).andReturn().getResponse();
+        assertThat(response.getStatus()).isEqualTo(200);
+        assertThat(response.getCookie("XSRF-TOKEN")).isNull();
+    }
+
+    @Test
+    void empresaVeSenhaErradaEOQueMudouNoAcesso() {
+        var admin = newCompany();
+        String email = unique("rita") + "@t.test";
+        var it = admin.structure("DEPARTMENTS", "TI");
+        newUser(admin, Map.of("email", email, "name", "Rita", "roleId", admin.role("Consulta")));
+        new Client().post("/api/session", Map.of("email", email, "password", "errada")).expect(401);
+        for (var u : admin.get("/api/users")) if (u.get("name").asString().equals("Rita"))
+            admin.put("/api/users/" + id(u), Map.of("name", "Rita", "roleId", admin.role("Gestor"), "enabled", true, "departmentIds", List.of(it))).expect(204);
+        String audit = admin.get("/api/audit").toString();
+        assertThat(audit).contains("LOGIN_FAILED", "\"previousRole\":\"Consulta\"", "\"role\":\"Gestor\"", "toda a empresa", "\"reach\":\"TI\"");
+        admin.post("/api/structure/DEPARTMENTS", Map.of("name", "Acordo 529.982.247-25 R$ 4.500,00")).expect(201);
+        assertThat(admin.get("/api/audit").toString()).contains("Acordo").doesNotContain("529.982", "4.500");
+    }
+
+    @Test
+    void quemTemAcessoRestritoNaoMexeEmPerfisESenhaObviaNaoPassa() {
+        var admin = newCompany();
+        var it = admin.structure("DEPARTMENTS", "TI");
+        var restricted = newUser(admin, Map.of("roleId", admin.role("Administrador da empresa"), "departmentIds", List.of(it)));
+        restricted.post("/api/roles", Map.of("name", "Novo", "permissions", List.of("PEOPLE_VIEW"))).expect(403);
+        String token = admin.post("/api/users", Map.of("email", unique("y") + "@t.test", "name", "Y", "roleId", admin.role("Consulta"))).expect(201).body().get("token").asString();
+        for (String weak : List.of("aaaaaaaaaaaa", "1234567890", "Senha12345", "qwertyuiop"))
+            new Client().post("/api/invitations/accept", Map.of("token", token, "password", weak)).expect(422);
+    }
+
+    @Test
     void cookieDaSessaoEProtegido() {
         var cookie = platform().session;
         assertThat(cookie.isHttpOnly()).isTrue();

@@ -5,6 +5,7 @@ public enum Permission {
     PEOPLE_EDIT("Pessoas", "Cadastrar e atualizar colaboradores"),
     PEOPLE_RESOLVE("Pessoas", "Resolver divergências entre fontes"),
     PEOPLE_SENSITIVE("Pessoas", "Ver e informar dados sensíveis (CPF, salário)"),
+    PAYROLL_TOTALS("Pessoas", "Ver o total de salários da empresa e por departamento, sem ver o de cada pessoa"),
     SOURCES_VIEW("Integrações", "Consultar fontes de dados"),
     SOURCES_MANAGE("Integrações", "Gerenciar fontes e definir a fonte oficial de cada campo"),
     IMPORTS_RUN("Integrações", "Importar planilhas de colaboradores"),

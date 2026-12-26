@@ -9,10 +9,13 @@ import java.util.Map;
 import java.util.UUID;
 
 /** O que vai acontecer com cada linha. A prévia mostra este plano e a execução o cumpre. */
-record Plan(List<Line> lines, Map<EmployeeField, List<Unknown>> unknown, List<Absent> absent, long absentTotal) {
+record Plan(List<Line> lines, Map<EmployeeField, List<Unknown>> unknown, Map<EmployeeField, List<Translated>> translated, List<Absent> absent,
+            List<UUID> absentIds, long linked) {
     enum Outcome { CREATE, UPDATE, UNCHANGED, PENDING, SKIPPED, FAILED }
 
     record Unknown(String text, long lines) {}
+    /** Texto da planilha que não é o nome usado no Hub e o valor que ele assumiu; a pessoa pode corrigir. */
+    record Translated(String text, String value, long lines) {}
     record Absent(UUID id, String name) {}
     record Candidate(UUID id, String name) {}
 
@@ -27,6 +30,8 @@ record Plan(List<Line> lines, Map<EmployeeField, List<Unknown>> unknown, List<Ab
         final List<Candidate> candidates = new ArrayList<>();
         String externalId;
         UUID employeeId;
+        /** Preenchido quando esta linha é um vínculo antigo da pessoa de outra linha do mesmo arquivo. */
+        Line current;
         Outcome outcome;
 
         Line(int number) { this.number = number; }

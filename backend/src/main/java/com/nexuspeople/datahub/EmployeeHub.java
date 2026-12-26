@@ -1,6 +1,7 @@
 package com.nexuspeople.datahub;
 
 import com.nexuspeople.access.Actor;
+import com.nexuspeople.access.Permission;
 import com.nexuspeople.shared.ApiException;
 import com.nexuspeople.shared.Vault;
 import org.springframework.dao.DuplicateKeyException;
@@ -9,6 +10,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.HashMap;
@@ -116,7 +118,6 @@ public class EmployeeHub {
             var entry = entries.get(i);
             var state = new State(ids.get(i), List.copyOf(claims.get(ids.get(i))), claims.get(ids.get(i)), new ArrayList<>());
             var values = new EnumMap<>(entry.values());
-            if (entry.employeeId() == null && EmployeeField.STATUS.normalize(values.get(EmployeeField.STATUS)) == null) values.put(EmployeeField.STATUS, "ACTIVE");
             for (var e : values.entrySet()) apply(state, source, e.getKey(), e.getKey().normalize(e.getValue()), official, confirmed, removed, references);
             if (state.changes().isEmpty()) continue;
             states.add(state);
@@ -153,6 +154,8 @@ public class EmployeeHub {
         select(states);
         store(states, official);
         log(source, origin.importId(), states);
+        if (origin.importId() != null) db.sql("insert into import_person (tenant_id, import_id, employee_id) select ctx_tenant(), :import, id from unnest(:ids) id on conflict do nothing")
+                .param("import", origin.importId()).param("ids", ids.toArray(UUID[]::new)).update();
         return ids;
     }
 
@@ -168,7 +171,8 @@ public class EmployeeHub {
             return;
         }
         String key = compareKey(field, value);
-        if (previous.isPresent() && previous.get().compareKey().equals(key)) {
+        // Entre fontes, acentos e maiúsculas do nome não importam; na mesma fonte, corrigi-los é uma mudança.
+        if (previous.isPresent() && previous.get().compareKey().equals(key) && (field != EmployeeField.FULL_NAME || previous.get().value().equals(value))) {
             confirmed.add(state.employeeId(), field); // Mesmo valor: só a data de recebimento muda.
             return;
         }
@@ -187,6 +191,40 @@ public class EmployeeHub {
                 where c.employee_id = x.employee and c.field = x.field and c.source_id = :s""")
                 .param("m", origin.method()).param("import", text(origin.importId())).param("s", origin.sourceId())
                 .param("employees", rows.employees()).param("fields", rows.fields()).update();
+    }
+
+    /** A partir de quando valem as mudanças de lotação desta transação. Sem isto, valem de hoje em diante. */
+    public void effectiveOn(LocalDate day) {
+        db.sql("select set_config('nexus.effective_on', :day, true)").param("day", day.toString()).query().listOfRows();
+    }
+
+    /**
+     * Junta dois cadastros da mesma pessoa. O que fica mantém o que já sabia; do outro vêm só as informações que faltavam
+     * em cada fonte, além das matrículas, tarefas, processos e histórico.
+     */
+    public void merge(UUID keep, UUID gone) {
+        lock(List.of(keep, gone).stream().sorted().toList());
+        record Moved(EmployeeField field, UUID sourceId, String value, String method, boolean selected) {}
+        var moved = db.sql("select field, source_id, value, method, selected from employee_claim where employee_id = :id and field <> 'FULL_NAME'"
+                        + " and not exists (select 1 from employee_claim k where k.employee_id = :keep and k.field = employee_claim.field and k.source_id = employee_claim.source_id)")
+                .param("id", gone).param("keep", keep).query(Moved.class).list().stream()
+                .map(m -> new Moved(m.field(), m.sourceId(), open(gone, m.field(), m.value()), m.method(), m.selected())).toList();
+        if (!Actor.require().can(Permission.PEOPLE_SENSITIVE) && moved.stream().anyMatch(m -> m.field().sensitive))
+            throw ApiException.forbidden("Um dos cadastros tem dados sensíveis; só quem pode vê-los consegue juntar.");
+        db.sql("select absorb_employee(:gone, :keep)").param("gone", gone).param("keep", keep).query().listOfRows();
+        record Path(UUID sourceId, String method) {}
+        var paths = new LinkedHashMap<Path, Map<EmployeeField, String>>();
+        for (var m : moved) paths.computeIfAbsent(new Path(m.sourceId(), m.method()), p -> new EnumMap<>(EmployeeField.class)).put(m.field(), m.value());
+        paths.forEach((path, values) -> record(keep, new Origin(path.sourceId(), path.method(), null), values));
+    }
+
+    /** Guarda um vínculo já encerrado, anterior ao atual. */
+    public void addPeriod(UUID employeeId, LocalDate hired, LocalDate terminated) {
+        db.sql("""
+                insert into employee_period (tenant_id, employee_id, hired_on, terminated_on)
+                select tenant_id, id, :hired, :terminated from employee where id = :id and (hired_on is null or hired_on > :terminated)
+                on conflict (employee_id, hired_on) do update set terminated_on = excluded.terminated_on""")
+                .param("id", employeeId).param("hired", hired).param("terminated", terminated).update();
     }
 
     /** Falso quando a matrícula já está ligada a alguém nesta fonte. */
@@ -265,7 +303,7 @@ public class EmployeeHub {
 
     /** Chave que permite comparar valores já normalizados sem revelar os sensíveis. */
     public String compareKey(EmployeeField field, String value) {
-        return field.sensitive ? HexFormat.of().formatHex(index(field, value)) : value;
+        return field.sensitive ? HexFormat.of().formatHex(index(field, value)) : field == EmployeeField.FULL_NAME ? EmployeeField.plain(value) : value;
     }
 
     public Map<EmployeeField, UUID> authorities() {

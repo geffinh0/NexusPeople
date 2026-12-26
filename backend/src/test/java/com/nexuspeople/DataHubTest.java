@@ -12,7 +12,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class DataHubTest extends IntegrationTest {
 
     private static void report(Client c, UUID person, UUID source, Map<String, ?> values) {
-        c.put("/api/people/" + person + "/values", Map.of("sourceId", source, "values", values)).expect(204);
+        c.put("/api/people/" + person + "/values", Map.of("sourceId", source, "values", values)).expect(200);
     }
 
     private static String current(JsonNode field) {

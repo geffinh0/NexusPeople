@@ -39,10 +39,16 @@ public class ReportController {
     public enum Column {
         FULL_NAME("Nome completo", "e.full_name", false), EXTERNAL_IDS("Matrículas",
                 "(select string_agg(s.name || ': ' || x.external_id, ', ' order by s.name) from employee_external_id x join data_source s on s.id = x.source_id where x.employee_id = e.id)", false),
-        STATUS("Situação", "case e.status when 'ACTIVE' then 'Ativo' when 'ON_LEAVE' then 'Afastado' else 'Desligado' end", true),
+        STATUS("Situação", "case " + PeopleFilter.SITUATION + " when 'ACTIVE' then 'Ativo' when 'ON_LEAVE' then 'Afastado' when 'UPCOMING' then 'Admissão prevista' when 'WITHDRAWN' then 'Não admitido' else 'Desligado' end", true),
         HIRED_ON("Admissão", "e.hired_on", false), TERMINATED_ON("Desligamento", "e.terminated_on", false),
         UNIT("Unidade", "u.name", true), DEPARTMENT("Departamento", "d.name", true), POSITION("Cargo", "p.name", true), COST_CENTER("Centro de custo", "cc.name", true),
         EMAIL("E-mail corporativo", claim("EMAIL"), false), WORK_SCHEDULE("Jornada", claim("WORK_SCHEDULE"), true),
+        PHONE("Telefone", claim("PHONE"), false), MANAGER("Gestor direto", claim("MANAGER"), true),
+        TRIAL_ENDS_ON("Fim da experiência", date("TRIAL_ENDS_ON"), false), VACATION_LIMIT("Limite para tirar férias", date("VACATION_LIMIT"), false),
+        VACATION_STARTS_ON("Início das férias marcadas", date("VACATION_STARTS_ON"), false), MEDICAL_EXAM_DUE("Vencimento do exame periódico", date("MEDICAL_EXAM_DUE"), false),
+        LEAVE_ENDS_ON("Retorno previsto do afastamento", date("LEAVE_ENDS_ON"), false), TERMINATION_REASON("Motivo do desligamento", claim("TERMINATION_REASON"), true),
+        TRANSPORT_VOUCHER("Vale-transporte", claim("TRANSPORT_VOUCHER"), true), MEAL_VOUCHER("Vale-refeição ou alimentação", claim("MEAL_VOUCHER"), true),
+        HEALTH_PLAN("Plano de saúde", claim("HEALTH_PLAN"), true), SIGNATURE("Assinatura", "repeat(' ', 40)", false),
         HIRED_YEAR("Ano de admissão", "extract(year from e.hired_on)::int::text", true),
         UPDATED_AT("Atualizado em", "(e.updated_at at time zone 'America/Sao_Paulo')::date", false);
 
@@ -52,6 +58,7 @@ public class ReportController {
         Column(String label, String sql, boolean groupable) { this.label = label; this.sql = sql; this.groupable = groupable; }
 
         private static String claim(String field) { return "(select c.value from employee_claim c where c.employee_id = e.id and c.field = '" + field + "' and c.selected)"; }
+        private static String date(String field) { return "(select c.value::date from employee_claim c where c.employee_id = e.id and c.field = '" + field + "' and c.selected)"; }
     }
 
     /** @param groupBy com valores, o relatório vira uma contagem por combinação e as colunas são ignoradas */
@@ -82,10 +89,23 @@ public class ReportController {
     public ResponseEntity<byte[]> export(@RequestParam Format format, @Valid @RequestBody Definition body) throws IOException {
         var result = query(body, MAX);
         if (result.total() > MAX) throw ApiException.invalid("O relatório passa de 50 mil linhas. Use filtros.");
-        audit.record("REPORT_EXPORTED", "REPORT", null, Map.of("columns", String.join(", ", result.headers()), "rows", result.rows().size(), "format", format.name()));
+        audit.record("REPORT_EXPORTED", "REPORT", null, Map.of("columns", String.join(", ", result.headers()), "rows", result.rows().size(), "format", format.name(),
+                "filters", describe(body.filter())));
         String name = "relatorio-" + LocalDate.now() + (format == Format.CSV ? ".csv" : ".xlsx");
         return ResponseEntity.ok().header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment().filename(name).build().toString())
                 .contentType(MediaType.APPLICATION_OCTET_STREAM).body(format == Format.CSV ? csv(result) : xlsx(result));
+    }
+
+    /** Os nomes dos filtros usados, sem os textos procurados: a busca pode conter um nome ou CPF. */
+    private static String describe(PeopleFilter filter) {
+        if (filter == null) return "nenhum";
+        var used = Arrays.stream(PeopleFilter.class.getRecordComponents()).filter(c -> {
+            try {
+                Object value = c.getAccessor().invoke(filter);
+                return value != null && !value.equals(false) && !value.equals("");
+            } catch (ReflectiveOperationException e) { throw new IllegalStateException(e); }
+        }).map(c -> c.getName()).toList();
+        return used.isEmpty() ? "nenhum" : String.join(", ", used);
     }
 
     private Result query(Definition body, int limit) {

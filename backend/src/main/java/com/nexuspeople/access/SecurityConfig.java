@@ -14,6 +14,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.HttpStatusEntryPoint;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.security.web.authentication.session.NullAuthenticatedSessionStrategy;
 
 @Configuration
 @EnableMethodSecurity
@@ -22,7 +23,9 @@ class SecurityConfig {
     @Bean
     SecurityFilterChain filterChain(HttpSecurity http, SessionService sessions) throws Exception {
         return http
-                .csrf(csrf -> csrf.spa())
+                // Sem sessão no servidor, o Spring trataria cada requisição como um novo login e trocaria o token CSRF em toda
+                // resposta. Com duas requisições ao mesmo tempo, a segunda chegaria com o token antigo e seria recusada.
+                .csrf(csrf -> csrf.spa().sessionAuthenticationStrategy(new NullAuthenticatedSessionStrategy()))
                 .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .requestCache(c -> c.disable())
                 .formLogin(f -> f.disable())

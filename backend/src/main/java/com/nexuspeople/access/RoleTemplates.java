@@ -20,13 +20,15 @@ public class RoleTemplates {
     private static final List<Template> TEMPLATES = List.of(
             new Template(ADMIN, "Acesso completo à empresa.", EnumSet.allOf(Permission.class)),
             new Template("RH", "Gestão de pessoas e da estrutura da empresa.",
-                    EnumSet.of(PEOPLE_VIEW, PEOPLE_EDIT, PEOPLE_RESOLVE, PEOPLE_SENSITIVE, SOURCES_VIEW, IMPORTS_RUN, REPORTS_EXPORT, VIEWS_SHARE, TASKS_USE, TASKS_MANAGE, AUTOMATIONS_MANAGE, ASSISTANT_USE, ORG_MANAGE, USERS_VIEW)),
+                    EnumSet.of(PEOPLE_VIEW, PEOPLE_EDIT, PEOPLE_RESOLVE, PEOPLE_SENSITIVE, PAYROLL_TOTALS, SOURCES_VIEW, IMPORTS_RUN, REPORTS_EXPORT, VIEWS_SHARE, TASKS_USE, TASKS_MANAGE, AUTOMATIONS_MANAGE, ASSISTANT_USE, ORG_MANAGE, USERS_VIEW)),
             new Template("Departamento Pessoal", "Dados trabalhistas e fontes de dados.",
-                    EnumSet.of(PEOPLE_VIEW, PEOPLE_EDIT, PEOPLE_RESOLVE, PEOPLE_SENSITIVE, SOURCES_VIEW, SOURCES_MANAGE, IMPORTS_RUN, REPORTS_EXPORT, VIEWS_SHARE, TASKS_USE, TASKS_MANAGE, AUTOMATIONS_MANAGE, ASSISTANT_USE)),
+                    EnumSet.of(PEOPLE_VIEW, PEOPLE_EDIT, PEOPLE_RESOLVE, PEOPLE_SENSITIVE, PAYROLL_TOTALS, SOURCES_VIEW, SOURCES_MANAGE, IMPORTS_RUN, REPORTS_EXPORT, VIEWS_SHARE, TASKS_USE, TASKS_MANAGE, AUTOMATIONS_MANAGE, ASSISTANT_USE)),
             new Template("Gestor", "Consulta à equipe. Combine com restrição por departamento ou unidade.", EnumSet.of(PEOPLE_VIEW, TASKS_USE, ASSISTANT_USE)),
             new Template("Analista", "Alimentação e atualização de cadastros.", EnumSet.of(PEOPLE_VIEW, PEOPLE_EDIT, SOURCES_VIEW, TASKS_USE)),
             new Template("Auditor", "Consulta geral e trilha de auditoria.",
                     EnumSet.of(PEOPLE_VIEW, SOURCES_VIEW, USERS_VIEW, AUDIT_VIEW)),
+            new Template("Diretoria", "Números, relatórios e custo total, sem CPF nem salário de ninguém.",
+                    EnumSet.of(PEOPLE_VIEW, PAYROLL_TOTALS, REPORTS_EXPORT, TASKS_USE, ASSISTANT_USE)),
             new Template("Consulta", "Somente leitura de colaboradores.", EnumSet.of(PEOPLE_VIEW)));
 
     private final JdbcClient db;

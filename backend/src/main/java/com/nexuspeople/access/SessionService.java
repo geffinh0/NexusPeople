@@ -29,6 +29,8 @@ public class SessionService {
     private static final int MAX_FAILURES_PER_ACCOUNT_AND_IP = 5;
     private static final int MAX_FAILURES_PER_IP = 50;
 
+    private static final List<String> EASY = List.of("1234567", "7654321", "abcdefg", "qwerty", "asdfgh", "password", "senha123", "mudar123", "nexuspeople");
+
     record Membership(UUID tenantId, String company) {}
     record Account(UUID id, String email, String passwordHash, boolean platformAdmin) {}
 
@@ -51,6 +53,9 @@ public class SessionService {
     static void checkPasswordRules(String password) {
         if (password.length() < 10) throw ApiException.invalid("A senha precisa ter pelo menos 10 caracteres.");
         if (password.getBytes(StandardCharsets.UTF_8).length > 72) throw ApiException.invalid("A senha pode ter no máximo 72 caracteres.");
+        String plain = password.toLowerCase(Locale.ROOT);
+        if (plain.chars().distinct().count() < 5 || EASY.stream().anyMatch(plain::contains))
+            throw ApiException.invalid("Esta senha é fácil de adivinhar. Evite repetições e sequências; três ou quatro palavras juntas funcionam bem.");
     }
 
     /** Vazio quando as credenciais não conferem. Retorna em vez de lançar para que a falha registrada não sofra rollback. */
@@ -61,12 +66,23 @@ public class SessionService {
         var account = findAccount(email);
         if (!passwordMatches(account, password)) {
             recordFailure(email);
-            account.ifPresent(a -> audit.write(null, a.id(), null, "LOGIN_FAILED", null, null, Map.of()));
+            account.ifPresent(this::auditFailure);
             return Optional.empty();
         }
         db.sql("delete from login_failure where email = :email and ip = :ip")
                 .param("email", Vault.sha256(email)).param("ip", ip()).update();
         return Optional.of(open(account.get(), null));
+    }
+
+    /** Cada empresa a que a pessoa tem acesso vê a tentativa na própria auditoria; sem empresa, fica na da plataforma. */
+    private void auditFailure(Account account) {
+        scope.enter(account.id(), null, false);
+        var companies = memberships(account.id());
+        if (companies.isEmpty()) audit.write(null, account.id(), account.email(), "LOGIN_FAILED", null, null, Map.of());
+        for (var company : companies) {
+            scope.enter(account.id(), company.tenantId(), false);
+            audit.write(company.tenantId(), account.id(), displayName(account, company.tenantId()), "LOGIN_FAILED", null, null, Map.of());
+        }
     }
 
     /** Abre a sessão já na empresa indicada ou, sem indicação, na primeira a que a pessoa tem acesso. */
@@ -157,6 +173,7 @@ public class SessionService {
         assertNotThrottled(actor.email());
         if (!passwordMatches(findAccount(actor.email()), current)) {
             recordFailure(actor.email());
+            audit.record("PASSWORD_CHANGE_FAILED", null, null, Map.of());
             return false;
         }
         db.sql("update app_user set password_hash = :hash where id = :id")

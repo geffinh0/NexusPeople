@@ -34,10 +34,24 @@ final class Guess {
         alias(EmployeeField.COST_CENTER, "centro custo", "ccusto", "cc", "c custo", "descricao centro custo");
         alias(EmployeeField.WORK_SCHEDULE, "jornada", "horario", "escala", "turno", "jornada trabalho", "carga horaria", "horario trabalho");
         alias(EmployeeField.SALARY, "salario", "salario base", "salario atual", "vlr salario", "valor salario", "salario nominal", "remuneracao");
+        alias(EmployeeField.PHONE, "telefone", "celular", "fone", "telefone celular", "contato");
+        alias(EmployeeField.BIRTH_DATE, "nascimento", "data nascimento", "dt nascimento", "aniversario");
+        alias(EmployeeField.EMERGENCY_CONTACT, "contato emergencia", "telefone emergencia");
+        alias(EmployeeField.MANAGER, "gestor", "gestor direto", "gestor imediato", "lider", "supervisor", "chefia imediata", "coordenador");
+        alias(EmployeeField.TRIAL_ENDS_ON, "fim experiencia", "termino experiencia", "vencimento experiencia", "experiencia ate");
+        alias(EmployeeField.VACATION_LIMIT, "limite ferias", "limite gozo", "data limite ferias", "limite concessivo", "fim periodo concessivo", "vencimento ferias");
+        alias(EmployeeField.VACATION_STARTS_ON, "inicio ferias", "ferias programadas", "data ferias", "inicio gozo");
+        alias(EmployeeField.MEDICAL_EXAM_DUE, "vencimento exame", "vencimento aso", "validade aso", "proximo exame", "vencimento periodico", "data vencimento exame");
+        alias(EmployeeField.LEAVE_ENDS_ON, "retorno previsto", "previsao retorno", "data retorno", "fim afastamento");
+        alias(EmployeeField.TERMINATION_REASON, "motivo desligamento", "motivo demissao", "motivo rescisao", "tipo desligamento", "tipo rescisao");
+        alias(EmployeeField.TRANSPORT_VOUCHER, "vale transporte", "vt");
+        alias(EmployeeField.MEAL_VOUCHER, "vale refeicao", "vale alimentacao", "vr", "va");
+        alias(EmployeeField.HEALTH_PLAN, "plano saude", "convenio medico", "assistencia medica");
 
         status("ACTIVE", "active", "ativo", "ativa", "trabalhando", "normal", "em atividade", "admitido", "ferias", "em ferias");
         status("ON_LEAVE", "on leave", "afastado", "afastada", "licenca", "em licenca", "auxilio doenca", "licenca maternidade", "inss", "afastado inss");
         status("TERMINATED", "terminated", "desligado", "desligada", "demitido", "demitida", "rescindido", "rescisao", "inativo", "inativa");
+        status("WITHDRAWN", "withdrawn", "nao admitido", "nao admitida", "desistente", "desistencia", "admissao cancelada");
     }
 
     private Guess() {}

@@ -91,7 +91,7 @@ class AssistantTools {
                 new Tool("consultar_estrutura", "Estrutura", "Lista unidades, departamentos e cargos com seus ids. Use quando a pergunta citar um deles pelo nome.",
                         Permission.PEOPLE_VIEW, Map.of(), List.of(), this::structure),
                 new Tool("consultar_indicadores", "Indicadores", "Quadro no início e no fim, admissões, desligamentos e turnover (%) de um período de até 60 meses: total, "
-                        + "mês a mês, por unidade, departamento e cargo. O turnover já vem calculado: (admissões + desligamentos) ÷ 2, dividido pela média do quadro. "
+                        + "mês a mês, por unidade, departamento e cargo. O turnover já vem calculado: (admissões + desligamentos) ÷ 2, dividido pela média do quadro; terminationRate conta só os desligamentos. "
                         + "Pessoas sem data de admissão ficam fora e são contadas em undated.",
                         Permission.PEOPLE_VIEW, properties("from", Map.of("type", "string", "description", "AAAA-MM"), "to", Map.of("type", "string", "description", "AAAA-MM"),
                         "department", ID, "unit", ID), List.of("from", "to"), this::indicators),
@@ -99,7 +99,7 @@ class AssistantTools {
                         + "Não devolve nomes: a tela mostra à pessoa um atalho para a lista ou o relatório correspondente.",
                         Permission.PEOPLE_VIEW, properties("groupBy", Map.of("type", "array", "maxItems", 3, "items", Map.of("type", "string", "enum",
                                 List.of("STATUS", "UNIT", "DEPARTMENT", "POSITION", "COST_CENTER", "WORK_SCHEDULE", "HIRED_YEAR"))),
-                        "status", Map.of("type", "string", "enum", List.of("ACTIVE", "ON_LEAVE", "TERMINATED"), "description", "ativo, afastado ou desligado"),
+                        "status", Map.of("type", "string", "enum", List.of("PRESENT", "ACTIVE", "ON_LEAVE", "UPCOMING", "TERMINATED", "WITHDRAWN"), "description", "situação hoje: no quadro (ativos e afastados), ativo, afastado, admissão prevista, desligado ou não admitido"),
                         "department", ID, "unit", ID, "position", ID, "hiredFrom", DAY, "hiredTo", DAY, "terminatedFrom", DAY, "terminatedTo", DAY,
                         "conflicts", Map.of("type", "boolean", "description", "só quem tem divergência entre fontes"),
                         "incomplete", Map.of("type", "boolean", "description", "só cadastros incompletos")), List.of(), this::count),
@@ -137,7 +137,7 @@ class AssistantTools {
         if (q.from() == null || q.to() == null) throw ApiException.invalid("Informe o início e o fim do período.");
         JsonNode a = json.valueToTree(analytics.analytics(q.from(), q.to(), q.department(), q.unit()));
         var groups = new LinkedHashMap<String, Object>();
-        for (var g : a.get("groups").properties()) groups.put(g.getKey(), pick(g.getValue(), MAX_GROUPS, "name", "opening", "closing", "hires", "terminations", "turnover"));
+        for (var g : a.get("groups").properties()) groups.put(g.getKey(), pick(g.getValue(), MAX_GROUPS, "name", "opening", "closing", "hires", "terminations", "turnover", "terminationRate"));
         trace.link("Abrir a visão geral", "/");
         return Map.of("total", a.get("total"), "months", a.get("months"), "groups", groups, "undated", a.get("undated"));
     }
@@ -145,7 +145,7 @@ class AssistantTools {
     private Object count(JsonNode in, Trace trace) {
         var q = read(in, Count.class);
         var filter = new PeopleFilter(null, q.status(), q.department(), q.unit(), q.position(), null, null, null, q.conflicts(), q.incomplete(), false,
-                q.hiredFrom(), q.hiredTo(), q.terminatedFrom(), q.terminatedTo(), null);
+                q.hiredFrom(), q.hiredTo(), q.terminatedFrom(), q.terminatedTo(), null, null);
         var url = new LinkedHashMap<String, Object>();
         for (var p : in.properties()) if (!p.getKey().equals("groupBy") && !p.getValue().isNull() && !p.getValue().asString().equals("false")) url.put(p.getKey(), p.getValue().asString());
         boolean grouped = q.groupBy() != null && !q.groupBy().isEmpty();

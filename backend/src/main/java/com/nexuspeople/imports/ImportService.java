@@ -14,15 +14,18 @@ import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.ObjectMapper;
 
 import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -42,7 +45,7 @@ public class ImportService {
     /** @param problem o que falta para poder prosseguir; enquanto existir, não há plano */
     record Preview(UUID id, String fileName, UUID sourceId, String sourceName, OffsetDateTime sameFileAt, boolean fromTemplate,
                    List<String> sheets, Options options, List<Column> columns, String problem, Map<Plan.Outcome, Long> counts,
-                   List<LineView> lines, Map<EmployeeField, List<Plan.Unknown>> unknown, List<Plan.Absent> absent, long absentTotal) {}
+                   List<LineView> lines, Map<EmployeeField, List<Plan.Unknown>> unknown, Map<EmployeeField, List<Plan.Translated>> translated, List<Plan.Absent> absent, long absentTotal) {}
     /** O que é reaproveitado no próximo arquivo. As colunas vão pelo nome, não pela posição. */
     record Template(Map<String, String> columns, Options.DateOrder dateOrder, boolean blankRemoves, Map<EmployeeField, Map<String, String>> values) {}
     private record Layout(Table table, Table.Row header, List<Table.Row> rows, List<String> names) {}
@@ -111,7 +114,7 @@ public class ImportService {
             fromTemplate = template != null;
             options = suggest(layout, template);
         } else options = new Options(layout.table().sheet(), layout.header().line(), options.columns(), options.dateOrder(),
-                options.blankRemoves(), options.values(), options.decisions());
+                options.blankRemoves(), options.values(), options.decisions(), options.sameName());
 
         OffsetDateTime sameFile = db.sql("select max(finished_at) from import_run where file_hash = :hash and source_id = :source and status = 'DONE'")
                 .param("hash", draft.fileHash()).param("source", draft.sourceId())
@@ -119,14 +122,14 @@ public class ImportService {
         var columns = columns(layout, options);
         String problem = problem(layout, options);
         if (problem != null) return new Preview(id, draft.fileName(), draft.sourceId(), draft.sourceName(), sameFile, fromTemplate,
-                layout.table().sheets(), options, columns, problem, Map.of(), List.of(), Map.of(), List.of(), 0);
+                layout.table().sheets(), options, columns, problem, Map.of(), List.of(), Map.of(), Map.of(), List.of(), 0);
 
         var plan = planner.plan(draft.sourceId(), layout.rows(), options);
         var names = referenceNames();
         var lines = plan.lines().stream().filter(l -> only == null || l.outcome == only).skip((long) Math.max(page, 0) * PAGE_SIZE).limit(PAGE_SIZE)
                 .map(l -> view(l, names)).toList();
         return new Preview(id, draft.fileName(), draft.sourceId(), draft.sourceName(), sameFile, fromTemplate, layout.table().sheets(), options,
-                columns, null, counts(plan), lines, plan.unknown(), plan.absent(), plan.absentTotal());
+                columns, null, counts(plan), lines, plan.unknown(), plan.translated(), plan.absent(), plan.absentIds().size());
     }
 
     /** Tudo ou nada: se algo inesperado acontecer, nenhuma linha fica gravada. Linhas recusadas pelo plano ficam no resultado. */
@@ -144,6 +147,7 @@ public class ImportService {
             throw ApiException.invalid("Nenhuma linha está pronta para importar. Resolva os erros e as pendências primeiro.");
 
         apply(draft, plan);
+        saveAbsent(draft.sourceId(), plan);
         hub.received(draft.sourceId());
         saveIssues(id, plan);
         if (saveTemplate) saveTemplate(draft.sourceId(), layout.names(), options);
@@ -170,8 +174,34 @@ public class ImportService {
     @Scheduled(fixedDelayString = "PT30M")
     void purgeExpired() { db.sql("select purge_expired_imports()").query().listOfRows(); }
 
+    /** Valores sensíveis das linhas de uma página da prévia, para quem pode vê-los. A consulta fica registrada. */
+    public Map<Integer, Map<String, String>> reveal(UUID id, Options options, Collection<Integer> numbers) {
+        var draft = draft(id);
+        var layout = layout(file(id), options.sheet(), options.headerLine());
+        String problem = problem(layout, options);
+        if (problem != null) throw ApiException.invalid(problem);
+        var result = new TreeMap<Integer, Map<String, String>>();
+        for (var line : planner.plan(draft.sourceId(), layout.rows(), options).lines()) {
+            if (!numbers.contains(line.number)) continue;
+            var values = new LinkedHashMap<String, String>();
+            line.values.forEach((field, value) -> { if (field.sensitive && !value.isEmpty()) values.put(field.label, value); });
+            result.put(line.number, values);
+        }
+        audit.record("SENSITIVE_VIEWED", "IMPORT", id, Map.of("file", draft.fileName(), "rows", result.size()));
+        return result;
+    }
+
+    /** Só um arquivo que traz a maior parte das pessoas da fonte diz algo sobre quem faltou. */
+    private void saveAbsent(UUID sourceId, Plan plan) {
+        var absent = plan.absentIds();
+        if (absent.size() * 2L > plan.linked()) return;
+        db.sql("delete from source_absence where source_id = :source and not employee_id = any(:absent)").param("source", sourceId).param("absent", absent.toArray(UUID[]::new)).update();
+        db.sql("insert into source_absence (tenant_id, source_id, employee_id) select ctx_tenant(), :source, id from unnest(:absent) id on conflict do nothing")
+                .param("source", sourceId).param("absent", absent.toArray(UUID[]::new)).update();
+    }
+
     private void apply(Draft draft, Plan plan) {
-        var lines = plan.lines().stream().filter(l -> l.outcome == Plan.Outcome.CREATE || l.outcome == Plan.Outcome.UPDATE || l.outcome == Plan.Outcome.UNCHANGED).toList();
+        var lines = plan.lines().stream().filter(l -> l.current == null).filter(l -> l.outcome == Plan.Outcome.CREATE || l.outcome == Plan.Outcome.UPDATE || l.outcome == Plan.Outcome.UNCHANGED).toList();
         var created = new HashMap<String, String>();
         for (var line : lines) line.toCreate.forEach((field, name) ->
                 line.values.put(field, created.computeIfAbsent(field + "|" + Text.key(name), k -> reference(field, name))));
@@ -180,6 +210,12 @@ public class ImportService {
                     lines.stream().map(l -> new EmployeeHub.Entry(l.employeeId, l.values, l.transformations)).toList());
             var links = new LinkedHashMap<String, UUID>();
             for (int i = 0; i < lines.size(); i++) if (lines.get(i).externalId != null) links.put(lines.get(i).externalId, people.get(i));
+            for (var past : plan.lines()) {
+                int i = past.current == null || past.outcome != Plan.Outcome.UPDATE ? -1 : lines.indexOf(past.current);
+                if (i < 0) continue;
+                hub.addPeriod(people.get(i), LocalDate.parse(past.values.get(EmployeeField.HIRED_ON)), LocalDate.parse(past.values.get(EmployeeField.TERMINATED_ON)));
+                if (past.externalId != null) links.put(past.externalId, people.get(i));
+            }
             hub.linkAll(draft.sourceId(), links);
         } catch (ApiException e) {
             throw new ApiException(e.status(), "Nada foi importado. " + e.getMessage());
@@ -283,7 +319,7 @@ public class ImportService {
                 layout.rows().forEach(r -> dates.add(r.cell(i)));
         });
         return new Options(layout.table().sheet(), layout.header().line(), columns, template != null ? template.dateOrder() : Guess.dateOrder(dates),
-                template != null && template.blankRemoves(), template == null ? Map.of() : template.values(), Map.of());
+                template != null && template.blankRemoves(), template == null ? Map.of() : template.values(), Map.of(), false);
     }
 
     private static boolean allowed(String target) { return !isSensitive(target) || Actor.require().can(Permission.PEOPLE_SENSITIVE); }

@@ -4,6 +4,7 @@ import com.nexuspeople.access.Actor;
 import com.nexuspeople.shared.ApiException;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -15,6 +16,7 @@ import org.springframework.web.multipart.MultipartFile;
 import java.io.IOException;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 @RestController
@@ -22,6 +24,7 @@ import java.util.UUID;
 public class ImportController {
     record Created(UUID id) {}
     record PreviewRequest(Options options, Plan.Outcome only, int page) {}
+    record RevealRequest(@NotNull Options options, @NotNull @Size(max = 200) List<Integer> lines) {}
     record RunRequest(@NotNull Options options, boolean saveTemplate) {}
     record Run(UUID id, String fileName, UUID sourceId, String sourceName, String status, String actor, boolean mine, OffsetDateTime createdAt,
                OffsetDateTime finishedAt, int created, int updated, int unchanged, int skipped, int pending, int failed) {}
@@ -84,6 +87,10 @@ public class ImportController {
     public ImportService.Preview preview(@PathVariable UUID id, @RequestBody PreviewRequest body) {
         return imports.preview(id, body.options(), body.only(), body.page());
     }
+
+    @PostMapping("/{id}/sensitive")
+    @PreAuthorize("hasAuthority('IMPORTS_RUN') and hasAuthority('PEOPLE_SENSITIVE')")
+    public Map<Integer, Map<String, String>> reveal(@PathVariable UUID id, @Valid @RequestBody RevealRequest body) { return imports.reveal(id, body.options(), body.lines()); }
 
     @PostMapping("/{id}/run")
     @PreAuthorize("hasAuthority('IMPORTS_RUN')")

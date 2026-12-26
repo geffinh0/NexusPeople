@@ -3,6 +3,7 @@ package com.nexuspeople.datahub;
 import com.nexuspeople.shared.ApiException;
 
 import java.math.BigDecimal;
+import java.text.Normalizer;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.util.Locale;
@@ -22,7 +23,20 @@ public enum EmployeeField {
     POSITION("Cargo", Type.REFERENCE, false, "job_position_id"),
     COST_CENTER("Centro de custo", Type.REFERENCE, false, "cost_center_id"),
     WORK_SCHEDULE("Jornada", Type.TEXT, false, null),
-    SALARY("Salário", Type.MONEY, true, null);
+    SALARY("Salário", Type.MONEY, true, null),
+    PHONE("Telefone", Type.TEXT, false, null),
+    BIRTH_DATE("Nascimento", Type.DATE, true, null),
+    EMERGENCY_CONTACT("Contato de emergência", Type.TEXT, true, null),
+    MANAGER("Gestor direto", Type.TEXT, false, null),
+    TRIAL_ENDS_ON("Fim da experiência", Type.DATE, false, null),
+    VACATION_LIMIT("Limite para tirar férias", Type.DATE, false, null),
+    VACATION_STARTS_ON("Início das férias marcadas", Type.DATE, false, null),
+    MEDICAL_EXAM_DUE("Vencimento do exame periódico", Type.DATE, false, null),
+    LEAVE_ENDS_ON("Retorno previsto do afastamento", Type.DATE, false, null),
+    TERMINATION_REASON("Motivo do desligamento", Type.TEXT, false, null),
+    TRANSPORT_VOUCHER("Vale-transporte", Type.TEXT, false, null),
+    MEAL_VOUCHER("Vale-refeição ou alimentação", Type.TEXT, false, null),
+    HEALTH_PLAN("Plano de saúde", Type.TEXT, false, null);
 
     public enum Type { TEXT, CPF, EMAIL, STATUS, DATE, REFERENCE, MONEY }
 
@@ -41,6 +55,19 @@ public enum EmployeeField {
 
     public String referenceTable() { return type == Type.REFERENCE ? column.substring(0, column.length() - 3) : null; }
 
+    /** Datas com prazo, que aparecem em Vencimentos e podem iniciar automações. */
+    public boolean deadline() {
+        return switch (this) {
+            case TRIAL_ENDS_ON, VACATION_LIMIT, VACATION_STARTS_ON, MEDICAL_EXAM_DUE, LEAVE_ENDS_ON -> true;
+            default -> false;
+        };
+    }
+
+    /** Forma de comparar nomes: sem acentos nem diferença de maiúsculas. Equivale a search_key no banco. */
+    public static String plain(String raw) {
+        return Normalizer.normalize(raw.strip(), Normalizer.Form.NFD).replaceAll("\\p{M}", "").toLowerCase(Locale.ROOT);
+    }
+
     /** Nulo quando a fonte não informa o campo. */
     public String normalize(String raw) {
         if (raw == null || raw.isBlank()) return null;
@@ -50,7 +77,7 @@ public enum EmployeeField {
             case EMAIL -> value.matches("[^@\\s]+@[^@\\s]+\\.[^@\\s]+") && value.length() <= 200
                     ? value.toLowerCase(Locale.ROOT) : invalid("não é um e-mail válido");
             case CPF -> cpf(value);
-            case STATUS -> Set.of("ACTIVE", "ON_LEAVE", "TERMINATED").contains(value) ? value : invalid("não é uma situação válida");
+            case STATUS -> Set.of("ACTIVE", "ON_LEAVE", "TERMINATED", "WITHDRAWN").contains(value) ? value : invalid("não é uma situação válida");
             case DATE -> date(value);
             case REFERENCE -> uuid(value);
             case MONEY -> money(value);

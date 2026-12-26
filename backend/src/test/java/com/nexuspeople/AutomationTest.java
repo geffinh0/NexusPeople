@@ -57,7 +57,7 @@ class AutomationTest extends IntegrationTest {
         var leaving = c.person(manual, Map.of("FULL_NAME", "Vai sair"));
         automations.run();
         assertThat(c.get("/api/processes")).isEmpty();
-        c.call("PUT", "/api/people/" + leaving + "/values", Map.of("sourceId", manual, "values", Map.of("STATUS", "TERMINATED"))).expect(204);
+        c.call("PUT", "/api/people/" + leaving + "/values", Map.of("sourceId", manual, "values", Map.of("STATUS", "TERMINATED"))).expect(200);
         automations.run();
         assertThat(c.get("/api/processes")).hasSize(1);
         assertThat(c.get("/api/processes").get(0).get("employeeId").asString()).isEqualTo(leaving.toString());

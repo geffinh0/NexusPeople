@@ -73,9 +73,18 @@ class AnalyticsTest extends IntegrationTest {
         c.person(manual, Map.of("FULL_NAME", "B", "SALARY", "2000", "DEPARTMENT", it.toString()));
         c.person(manual, Map.of("FULL_NAME", "C", "SALARY", "9000", "STATUS", "TERMINATED"));
         c.person(manual, Map.of("FULL_NAME", "D"));
+        assertThat(c.get("/api/analytics/payroll").get("total").isNull()).as("duas pessoas: cada uma descobriria o salário da outra").isTrue();
+        c.person(manual, Map.of("FULL_NAME", "E", "SALARY", "100", "DEPARTMENT", it.toString()));
+        var alone = c.structure("DEPARTMENTS", "Diretoria");
+        c.person(manual, Map.of("FULL_NAME", "F", "SALARY", "7000", "DEPARTMENT", alone.toString()));
         var p = c.get("/api/analytics/payroll");
-        assertThat(p.get("total").asDouble()).isEqualTo(3000.5);
-        assertThat(p.get("people").asInt()).isEqualTo(2);
+        assertThat(p.get("total").asDouble()).isEqualTo(10100.5);
+        assertThat(p.get("people").asInt()).isEqualTo(4);
+        assertThat(p.get("departments")).as("um só na Diretoria: junta com o outro departamento").hasSize(1);
+        assertThat(p.toString()).doesNotContain("Diretoria", "7000");
+        var board = newUser(c, Map.of("roleId", c.role("Diretoria")));
+        assertThat(board.get("/api/analytics/payroll").get("people").asInt()).isEqualTo(4);
+        board.call("POST", "/api/people/" + board.get("/api/people").get("items").get(0).get("id").asString() + "/sensitive", null).expect(403);
         assertThat(p.get("withoutSalary").asInt()).isEqualTo(1);
     }
 

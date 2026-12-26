@@ -17,6 +17,7 @@ import org.springframework.web.bind.annotation.*;
 
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.time.ZoneId;
 import java.util.Arrays;
 import java.util.EnumMap;
 import java.util.HashMap;
@@ -32,10 +33,18 @@ public class PeopleController {
     static final String MASK = "••••••";
 
     record Row(UUID id, String fullName, String status, LocalDate hiredOn, String department, String unit, String position,
-               int conflicts, int sources, OffsetDateTime updatedAt) {}
+               int conflicts, int sources, OffsetDateTime updatedAt, String missing) {}
     record Page(List<Row> items, long total) {}
-    record NewPerson(@NotNull UUID sourceId, @Size(max = 100) String externalId, @NotNull Map<EmployeeField, String> values) {}
-    record Values(@NotNull UUID sourceId, @NotEmpty Map<EmployeeField, String> values) {}
+    /** @param sameName a pessoa confirmou que é alguém diferente de quem já tem este nome */
+    record NewPerson(@NotNull UUID sourceId, @Size(max = 100) String externalId, @NotNull Map<EmployeeField, String> values, boolean sameName) {}
+    /** @param effectiveOn desde quando vale uma mudança de lotação; nulo = hoje */
+    record Values(@NotNull UUID sourceId, @NotEmpty Map<EmployeeField, String> values, LocalDate effectiveOn) {}
+    /** @param kept campos em que o valor que vale continua sendo o de outra fonte */
+    record Saved(List<String> kept) {}
+    record Other(@NotNull UUID otherId) {}
+    record Period(LocalDate hiredOn, LocalDate terminatedOn) {}
+    record Placement(LocalDate startsOn, String department, String unit, String position, String costCenter) {}
+    record Due(UUID id, String fullName, String department, EmployeeField field, String label, LocalDate date) {}
     record Choice(@NotNull UUID sourceId) {}
     record External(@NotNull UUID sourceId, @NotBlank(message = "Informe o identificador.") @Size(max = 100) String externalId) {}
     record ExternalView(UUID sourceId, String sourceName, String externalId) {}
@@ -44,7 +53,7 @@ public class PeopleController {
     record FieldView(EmployeeField field, String label, EmployeeField.Type type, boolean sensitive, boolean conflict,
                      UUID officialSourceId, List<ClaimView> claims) {}
     record Person(UUID id, String fullName, String status, List<FieldView> fields, List<ExternalView> externalIds,
-                  OffsetDateTime createdAt, OffsetDateTime updatedAt) {}
+                  List<Period> periods, List<Placement> placements, List<String> absentFrom, OffsetDateTime createdAt, OffsetDateTime updatedAt) {}
     record Change(long id, OffsetDateTime at, String label, String source, String kind, String display, boolean applied, String actor, String file) {}
     record Created(UUID id) {}
 
@@ -63,13 +72,18 @@ public class PeopleController {
     public Page list(PeopleFilter filter, @RequestParam(defaultValue = "0") int page) {
         String where = filter.where();
         var params = filter.params();
+        String cpf = filter.q() == null || !Actor.require().can(Permission.PEOPLE_SENSITIVE) ? "" : filter.q().replaceAll("[.\\-\\s]", "");
+        if (cpf.matches("\\d{11}")) {
+            where = " where e.cpf_index = decode(:cpf, 'hex')" + PeopleFilter.scope();
+            params.put("cpf", hub.compareKey(EmployeeField.CPF, cpf));
+        }
         long total = db.sql("select count(*) from employee e" + where).params(params).query(Long.class).single();
         var items = db.sql("""
-                select e.id, e.full_name, e.status, e.hired_on, d.name as department, u.name as unit, p.name as position,
+                select e.id, e.full_name, %s as status, e.hired_on, %s as missing, d.name as department, u.name as unit, p.name as position,
                        cardinality(e.open_conflicts) as conflicts, e.updated_at,
                        (select count(distinct c.source_id) from employee_claim c where c.employee_id = e.id) as sources
                 from employee e left join department d on d.id = e.department_id left join unit u on u.id = e.unit_id
-                left join job_position p on p.id = e.job_position_id""" + where
+                left join job_position p on p.id = e.job_position_id""".formatted(PeopleFilter.SITUATION, PeopleFilter.missing()) + where
                 + " order by lower(e.full_name), e.id limit " + PAGE_SIZE + " offset :offset")
                 .params(params).param("offset", (long) Math.max(page, 0) * PAGE_SIZE).query(Row.class).list();
         return new Page(items, total);
@@ -81,6 +95,12 @@ public class PeopleController {
     public Created create(@Valid @RequestBody NewPerson body) {
         assertCanWrite(body.values());
         assertSource(body.sourceId());
+        String name = body.values().get(EmployeeField.FULL_NAME);
+        if (!body.sameName() && name != null) db.sql("select e.full_name from employee e where search_key(e.full_name) = :name" + PeopleFilter.scope() + " limit 1")
+                .params(PeopleFilter.scopeParams()).param("name", EmployeeField.plain(name).replaceAll("\\s+", " ")).query(String.class).optional().ifPresent(found -> {
+                    throw ApiException.conflict("Já existe um cadastro com o nome " + found + ". Se for outra pessoa, confirme para cadastrar mesmo assim.");
+                });
+        assertDates(body.values().get(EmployeeField.HIRED_ON), body.values().get(EmployeeField.TERMINATED_ON));
         UUID id = hub.create(EmployeeHub.Origin.manual(body.sourceId()), body.values());
         hub.received(body.sourceId());
         if (body.externalId() != null && !body.externalId().isBlank()) link(id, body.sourceId(), body.externalId());
@@ -107,9 +127,17 @@ public class PeopleController {
                     rs.getObject("received_at", OffsetDateTime.class), rs.getBoolean("selected"), rs.getBoolean("decided"), rs.getBoolean("stale"),
                     rs.getString("transformation")));
         });
+        var periods = db.sql("select hired_on, terminated_on from employee_period where employee_id = :id order by hired_on desc").param("id", id).query(Period.class).list();
+        var placements = db.sql("""
+                select nullif(l.starts_on, '-infinity') as starts_on, d.name as department, u.name as unit, p.name as position, cc.name as cost_center
+                from employee_placement l left join department d on d.id = l.department_id left join unit u on u.id = l.unit_id
+                left join job_position p on p.id = l.job_position_id left join cost_center cc on cc.id = l.cost_center_id
+                where l.employee_id = :id order by l.starts_on desc""").param("id", id).query(Placement.class).list();
+        var absent = db.sql("select s.name from source_absence a join data_source s on s.id = a.source_id where a.employee_id = :id order by 1")
+                .param("id", id).query(String.class).list();
         record Head(String fullName, String status, String[] openConflicts, OffsetDateTime createdAt, OffsetDateTime updatedAt) {}
-        var head = db.sql("select * from employee where id = :id").param("id", id)
-                .query((rs, i) -> new Head(rs.getString("full_name"), rs.getString("status"),
+        var head = db.sql("select e.*, " + PeopleFilter.SITUATION + " as situation from employee e where e.id = :id").param("id", id)
+                .query((rs, i) -> new Head(rs.getString("full_name"), rs.getString("situation"),
                         (String[]) rs.getArray("open_conflicts").getArray(), rs.getObject("created_at", OffsetDateTime.class),
                         rs.getObject("updated_at", OffsetDateTime.class))).single();
         var conflicts = List.of(head.openConflicts());
@@ -119,7 +147,7 @@ public class PeopleController {
                 select x.source_id, s.name as source_name, x.external_id from employee_external_id x
                 join data_source s on s.id = x.source_id where x.employee_id = :id order by lower(s.name), x.external_id""")
                 .param("id", id).query(ExternalView.class).list();
-        return new Person(id, head.fullName(), head.status(), fields, externalIds, head.createdAt(), head.updatedAt());
+        return new Person(id, head.fullName(), head.status(), fields, externalIds, periods, placements, absent, head.createdAt(), head.updatedAt());
     }
 
     /** Valores sensíveis só saem daqui, e cada consulta fica registrada na auditoria. */
@@ -160,15 +188,56 @@ public class PeopleController {
 
     @PutMapping("/{id}/values")
     @PreAuthorize("hasAuthority('PEOPLE_EDIT')")
-    @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void update(@PathVariable UUID id, @Valid @RequestBody Values body) {
+    public Saved update(@PathVariable UUID id, @Valid @RequestBody Values body) {
         assertVisible(id);
         assertCanWrite(body.values());
         assertSource(body.sourceId());
+        if (body.values().get(EmployeeField.TERMINATED_ON) != null) assertDates(body.values().containsKey(EmployeeField.HIRED_ON) ? body.values().get(EmployeeField.HIRED_ON)
+                : db.sql("select hired_on::text from employee where id = :id").param("id", id).query(String.class).optional().orElse(null), body.values().get(EmployeeField.TERMINATED_ON));
+        if (body.effectiveOn() != null) {
+            if (body.effectiveOn().isAfter(LocalDate.now(ZoneId.of("America/Sao_Paulo")))) throw ApiException.invalid("A mudança só pode ser registrada a partir do dia em que passa a valer.");
+            hub.effectiveOn(body.effectiveOn());
+        }
         hub.record(id, EmployeeHub.Origin.manual(body.sourceId()), body.values());
         hub.received(body.sourceId());
         assertStillInScope(id);
         audit.record("PERSON_CHANGED", "PERSON", id, Map.of("fields", body.values().keySet()));
+        return new Saved(db.sql("""
+                select c.field from employee_claim c where c.employee_id = :id and c.source_id = :source and c.field = any(:fields) and not c.selected
+                and exists (select 1 from employee_claim o where o.employee_id = c.employee_id and o.field = c.field and o.selected and o.compare_key <> c.compare_key)""")
+                .param("id", id).param("source", body.sourceId()).param("fields", body.values().keySet().stream().map(Enum::name).toArray(String[]::new))
+                .query(String.class).list().stream().map(f -> EmployeeField.valueOf(f).label).toList());
+    }
+
+    /** Junta a este o cadastro repetido da mesma pessoa. */
+    @PostMapping("/{id}/merge")
+    @PreAuthorize("hasAuthority('PEOPLE_EDIT') and hasAuthority('PEOPLE_RESOLVE')")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void merge(@PathVariable UUID id, @Valid @RequestBody Other body) {
+        assertVisible(id);
+        assertVisible(body.otherId());
+        if (id.equals(body.otherId())) throw ApiException.invalid("Escolha dois cadastros diferentes.");
+        String name = db.sql("select full_name from employee where id = :id").param("id", body.otherId()).query(String.class).single();
+        hub.merge(id, body.otherId());
+        assertStillInScope(id);
+        audit.record("PERSON_MERGED", "PERSON", id, Map.of("merged", name));
+    }
+
+    /** Datas com prazo de quem está no quadro: as que já passaram e as dos próximos dias. */
+    @GetMapping("/due")
+    @PreAuthorize("hasAuthority('PEOPLE_VIEW')")
+    public List<Due> due(@RequestParam(defaultValue = "60") int days, @RequestParam(required = false) UUID department, @RequestParam(required = false) UUID unit) {
+        var filter = PeopleFilter.of("PRESENT", department, unit);
+        return db.sql("select e.id, e.full_name, d.name as department, c.field, c.value::date as date from employee e left join department d on d.id = e.department_id"
+                + " join employee_claim c on c.employee_id = e.id and c.selected and c.field = any(:deadlines)" + filter.where()
+                + " and c.value::date <= brazil_today() + :days and (c.field in ('VACATION_LIMIT', 'MEDICAL_EXAM_DUE') or c.field = 'LEAVE_ENDS_ON' and e.status = 'ON_LEAVE'"
+                + " or c.value::date >= brazil_today()) order by c.value::date, lower(e.full_name) limit 1000")
+                .params(filter.params()).param("days", Math.clamp(days, 0, 400))
+                .param("deadlines", Arrays.stream(EmployeeField.values()).filter(EmployeeField::deadline).map(Enum::name).toArray(String[]::new))
+                .query((rs, i) -> {
+                    var field = EmployeeField.valueOf(rs.getString("field"));
+                    return new Due(rs.getObject("id", UUID.class), rs.getString("full_name"), rs.getString("department"), field, field.label, rs.getObject("date", LocalDate.class));
+                }).list();
     }
 
     @PostMapping("/{id}/fields/{field}/resolve")
@@ -201,6 +270,13 @@ public class PeopleController {
                 .param("id", id).param("source", body.sourceId()).param("external", body.externalId()).update() == 0)
             throw ApiException.notFound();
         audit.record("EXTERNAL_ID_UNLINKED", "PERSON", id, Map.of("externalId", body.externalId()));
+    }
+
+    /** Admissão depois do desligamento só acontece em readmissão, quando se informa a nova admissão de quem já tinha saído. */
+    private static void assertDates(String hired, String terminated) {
+        hired = EmployeeField.HIRED_ON.normalize(hired);
+        terminated = EmployeeField.TERMINATED_ON.normalize(terminated);
+        if (hired != null && terminated != null && terminated.compareTo(hired) < 0) throw ApiException.invalid("O desligamento não pode ser anterior à admissão.");
     }
 
     private void link(UUID id, UUID sourceId, String externalId) {

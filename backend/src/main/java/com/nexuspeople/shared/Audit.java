@@ -23,6 +23,11 @@ public class Audit {
         this.json = json;
     }
 
+    /** Títulos e nomes são texto livre: o que parecer CPF ou valor em reais não fica guardado em uma trilha que ninguém apaga. */
+    private static String mask(String detail) {
+        return detail.replaceAll("(?<!\\w)\\d{3}\\.?\\d{3}\\.?\\d{3}-?\\d{2}(?!\\w)", "•••").replaceAll("(?i)R\\$\\s?\\d[\\d.,]*", "R\\$ •••");
+    }
+
     /** Nunca inclua valores sensíveis em {@code detail}. */
     @Transactional(propagation = Propagation.MANDATORY)
     public void record(String action, String entityType, UUID entityId, Map<String, ?> detail) {
@@ -40,7 +45,7 @@ public class Audit {
                 .param("tenant", tenantId, java.sql.Types.OTHER).param("actor", actorId, java.sql.Types.OTHER)
                 .param("name", actorName).param("action", action).param("type", entityType)
                 .param("entity", entityId, java.sql.Types.OTHER)
-                .param("detail", json.writeValueAsString(detail)).param("ip", clientIp())
+                .param("detail", mask(json.writeValueAsString(detail))).param("ip", clientIp())
                 .update();
     }
 

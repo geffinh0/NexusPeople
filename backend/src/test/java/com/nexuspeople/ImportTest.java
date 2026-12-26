@@ -71,6 +71,83 @@ class ImportTest extends IntegrationTest {
     }
 
     @Test
+    void linhaDeTotalNaoViraPessoaEQualquerLinhaPodeSerIgnorada() {
+        var c = newCompany();
+        var draft = csv(c, c.newSource("Folha"), "Matrícula;Nome;Admissão", "1;Ana Reis;01/02/2024", "2;Beto Luz;01/02/2024", "TOTAL;2 funcionários;");
+        assertThat(draft.count("CREATE")).isEqualTo(2);
+        assertThat(draft.line(4).get("outcome").asString()).isEqualTo("SKIPPED");
+        draft.decide(3, "SKIP", null);
+        draft.refresh();
+        assertThat(draft.count("CREATE")).isEqualTo(1);
+        assertThat(draft.run().get("skipped").asInt()).isEqualTo(2);
+    }
+
+    @Test
+    void nomeQueNaoBateComAIdentificacaoPedeConferencia() {
+        var c = newCompany();
+        var folha = c.newSource("Folha");
+        csv(c, folha, "Matrícula;Nome;CPF", "1;Ana Reis Lima;" + CPF_A, "2;Beto Luz;" + CPF_B).run();
+        var draft = csv(c, folha, "Matrícula;Nome;CPF", "1;Ana Reis Souza;" + CPF_A, "2;Carla Dias;" + CPF_B, "3;Beto Luz;" + CPF_C);
+        assertThat(draft.line(2).get("outcome").asString()).as("sobrenome mudou").isEqualTo("UPDATE");
+        assertThat(draft.line(3).get("messages").toString()).contains("é de Beto Luz");
+        assertThat(draft.line(3).get("outcome").asString()).isEqualTo("PENDING");
+        assertThat(draft.line(4).get("messages").toString()).contains("outro CPF");
+        draft.options.put("sameName", true);
+        draft.refresh();
+        assertThat(draft.count("PENDING")).as("aceitar iguais em lote não vale para quem tem outro CPF").isEqualTo(2);
+    }
+
+    @Test
+    void doisVinculosNoMesmoArquivoSaoUmaPessoa() {
+        var c = newCompany();
+        var folha = c.newSource("Folha");
+        var draft = csv(c, folha, "Matrícula;Nome;CPF;Admissão;Demissão", "10;Ana Reis;" + CPF_A + ";01/02/2018;10/03/2020", "55;Ana Reis;" + CPF_A + ";01/06/2023;");
+        assertThat(draft.count("FAILED")).as(draft.preview.toString()).isZero();
+        draft.run();
+        var ana = only(c, "Ana");
+        var person = c.get("/api/people/" + ana);
+        assertThat(person.get("status").asString()).isEqualTo("ACTIVE");
+        assertThat(person.get("periods").get(0).get("terminatedOn").asString()).isEqualTo("2020-03-10");
+        assertThat(person.get("externalIds")).hasSize(2);
+        assertThat(c.get("/api/people?onDate=2019-01-01").get("total").asInt()).isEqualTo(1);
+        assertThat(c.get("/api/people?onDate=2021-01-01").get("total").asInt()).isZero();
+        assertThat(csv(c, folha, "Matrícula;Nome;CPF;Admissão;Demissão", "10;Ana Reis;" + CPF_A + ";01/02/2018;10/03/2020", "55;Ana Reis;" + CPF_A + ";01/06/2023;").count("FAILED")).isZero();
+    }
+
+    @Test
+    void readmissaoGuardaOVinculoAnteriorEMenorSalarioAvisa() {
+        var c = newCompany();
+        var folha = c.newSource("Folha");
+        csv(c, folha, "Matrícula;Nome;Admissão;Demissão;Salário", "1;Ana Reis;01/02/2018;10/03/2020;5000").run();
+        var draft = csv(c, folha, "Matrícula;Nome;Admissão;Salário", "1;Ana Reis;01/06/2023;4000");
+        assertThat(draft.line(2).get("messages").toString()).contains("Readmissão", "menor");
+        assertThat(draft.preview.toString()).doesNotContain("4000");
+        assertThat(c.post("/api/imports/" + draft.id + "/sensitive", Map.of("options", draft.options, "lines", List.of(2))).expect(200).body().toString()).contains("4000");
+        assertThat(c.get("/api/audit").toString()).contains("SENSITIVE_VIEWED");
+        draft.run();
+        var ana = c.get("/api/people/" + only(c, "Ana"));
+        assertThat(ana.get("status").asString()).isEqualTo("ACTIVE");
+        assertThat(ana.get("periods")).hasSize(1);
+    }
+
+    @Test
+    void quemSaiuDoArquivoFicaMarcadoEImportacaoAntigaContinuaCompleta() {
+        var c = newCompany();
+        var folha = c.newSource("Folha");
+        var first = csv(c, folha, "Matrícula;Nome;Setor", "1;ANA REIS;RH", "2;Beto Luz;RH", "3;Caio Sá;RH");
+        first.choose("DEPARTMENT", "RH", "CREATE");
+        first.refresh();
+        first.run();
+        csv(c, folha, "Matrícula;Nome", "1;Ana Reis", "2;Beto Luz").run();
+        assertThat(c.get("/api/people?importId=" + first.id).get("total").asInt()).isEqualTo(3);
+        var gone = c.get("/api/people?absentFrom=" + folha);
+        assertThat(gone.get("total").asInt()).isEqualTo(1);
+        assertThat(gone.toString()).contains("Caio");
+        csv(c, folha, "Matrícula;Nome", "3;Caio Sá").run();
+        assertThat(c.get("/api/people?absentFrom=" + folha).get("total").asInt()).as("arquivo parcial não acusa ninguém").isEqualTo(1);
+    }
+
+    @Test
     void csvBrasileiroDeSistemaAntigo() {
         var c = newCompany();
         var source = c.newSource("Folha");

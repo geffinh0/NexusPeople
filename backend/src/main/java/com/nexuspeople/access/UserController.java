@@ -39,7 +39,7 @@ public class UserController {
                      @NotNull Set<Permission> permissions) {}
     record RoleView(UUID id, String name, String description, boolean system, Set<Permission> permissions, long users) {}
     record PermissionView(String code, String group, String label) {}
-    private record Target(UUID userId, String status, Set<Permission> permissions, List<UUID> departments, List<UUID> units) {}
+    private record Target(UUID userId, String name, String role, String status, Set<Permission> permissions, List<UUID> departments, List<UUID> units) {}
 
     private final JdbcClient db;
     private final InvitationService invitations;
@@ -74,7 +74,8 @@ public class UserController {
         var units = scope("unit", body.unitIds());
         assertCanGrant(rolePermissions(body.roleId()), departments, units);
         String token = invitations.invite(Actor.require().tenantId(), body.email(), body.name().trim(), body.roleId(), departments, units);
-        audit.record("USER_INVITED", "USER", null, Map.of("email", SessionService.normalizeEmail(body.email()), "role", roleName(body.roleId())));
+        audit.record("USER_INVITED", "USER", null, Map.of("user", body.name().trim(), "email", SessionService.normalizeEmail(body.email()),
+                "role", roleName(body.roleId()), "reach", reach(departments, units)));
         return new InviteLink(token);
     }
 
@@ -83,7 +84,7 @@ public class UserController {
     public InviteLink renewInvitation(@PathVariable UUID id) {
         var target = target(id);
         if (!target.status().equals("INVITED")) throw ApiException.conflict("Esta pessoa já aceitou o convite.");
-        audit.record("INVITATION_RENEWED", "USER", id, Map.of());
+        audit.record("INVITATION_RENEWED", "USER", id, Map.of("user", target.name()));
         return new InviteLink(invitations.issue(Actor.require().tenantId(), id));
     }
 
@@ -104,8 +105,9 @@ public class UserController {
                 where id = :id""")
                 .param("name", body.name().trim()).param("role", body.roleId()).param("departments", departments)
                 .param("units", units).param("status", status).param("id", id).update();
-        audit.record("USER_ACCESS_CHANGED", "USER", id, Map.of("role", roleName(body.roleId()), "status", status,
-                "previousStatus", target.status(), "departments", departments.length, "units", units.length));
+        audit.record("USER_ACCESS_CHANGED", "USER", id, Map.of("user", body.name().trim(),
+                "previousRole", target.role(), "role", roleName(body.roleId()), "previousStatus", target.status(), "status", status,
+                "previousReach", reach(target.departments().toArray(UUID[]::new), target.units().toArray(UUID[]::new)), "reach", reach(departments, units)));
     }
 
     @GetMapping("/api/permissions")
@@ -129,6 +131,7 @@ public class UserController {
     @PreAuthorize("hasAuthority('ROLES_MANAGE')")
     @ResponseStatus(HttpStatus.CREATED)
     public void createRole(@Valid @RequestBody RoleInput body) {
+        assertWholeCompany();
         assertHas(body.permissions());
         UUID id = db.sql("""
                 insert into role (tenant_id, name, description, permissions) values (ctx_tenant(), :name, :description, :permissions)
@@ -163,6 +166,7 @@ public class UserController {
     }
 
     private Set<Permission> editableRole(UUID id) {
+        assertWholeCompany();
         if (db.sql("select system from role where id = :id").param("id", id).query(Boolean.class).optional().orElseThrow(ApiException::notFound))
             throw ApiException.conflict("Os perfis padrão não podem ser alterados. Crie um perfil próprio.");
         var permissions = rolePermissions(id);
@@ -176,9 +180,9 @@ public class UserController {
 
     private Target target(UUID id) {
         var target = db.sql("""
-                select m.user_id, m.status, r.permissions, m.department_ids, m.unit_ids from membership m join role r on r.id = m.role_id
+                select m.user_id, m.display_name, r.name as role_name, m.status, r.permissions, m.department_ids, m.unit_ids from membership m join role r on r.id = m.role_id
                 where m.id = :id and m.tenant_id = ctx_tenant() for update of m""").param("id", id)
-                .query((rs, i) -> new Target(rs.getObject("user_id", UUID.class), rs.getString("status"),
+                .query((rs, i) -> new Target(rs.getObject("user_id", UUID.class), rs.getString("display_name"), rs.getString("role_name"), rs.getString("status"),
                         SessionService.permissions(rs.getArray("permissions")),
                         SessionService.uuids(rs.getArray("department_ids")), SessionService.uuids(rs.getArray("unit_ids"))))
                 .optional().orElseThrow(ApiException::notFound);
@@ -194,6 +198,20 @@ public class UserController {
     }
 
     private String roleName(UUID id) { return db.sql("select name from role where id = :id").param("id", id).query(String.class).single(); }
+
+    /** Nomes dos departamentos e unidades a que o acesso se limita. */
+    private String reach(UUID[] departments, UUID[] units) {
+        if (departments.length + units.length == 0) return "toda a empresa";
+        return String.join(", ", db.sql("select name from department where id = any(:d) union all select name from unit where id = any(:u) order by 1")
+                .param("d", departments).param("u", units).query(String.class).list());
+    }
+
+    /** Um perfil vale para a empresa toda, então quem só administra uma parte dela não mexe em perfis. */
+    private static void assertWholeCompany() {
+        var me = Actor.require();
+        if (!me.departmentIds().isEmpty() || !me.unitIds().isEmpty())
+            throw ApiException.forbidden("Perfis valem para a empresa toda; quem tem acesso restrito não pode criar nem alterar.");
+    }
 
     private void assertCanGrant(Set<Permission> permissions, UUID[] departments, UUID[] units) {
         assertHas(permissions);
