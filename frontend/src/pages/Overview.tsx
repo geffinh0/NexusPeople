@@ -1,12 +1,10 @@
-import { useMemo, useState, type ReactNode } from 'react'
+import { useMemo, useState, type CSSProperties, type ReactNode } from 'react'
 import { useForm } from 'react-hook-form'
-import { Link, useNavigate, useSearchParams } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
 import { api, useApi, useCan, useSave, useSession, useStructure, type Source } from '../api'
 import { BarList, ChartCard, TimeChart } from '../charts'
 import { ago, formatDate, METHOD, plural, today } from '../format'
-import { Engraving } from '../botany'
 import { Count } from '../motion'
-import { Scene } from '../scene'
 import { Button, Dialog, ErrorNote, Input, Loaded, PageHead, Select, SourceTag } from '../ui'
 import type { Due } from './People'
 import { MyWork } from './Tasks'
@@ -20,7 +18,6 @@ interface Definition { widgets: string[]; period: string; from?: string; to?: st
 export interface View<D> { id: string; name: string; shared: boolean; mine: boolean; owner: string | null; definition: D }
 
 const HIRE = 'var(--serie-1)', LEAVE = 'var(--serie-2)'
-const canopy = () => import('../scene/canopy')
 const PERIODS: [string, string][] = [['12', 'Últimos 12 meses'], ['24', 'Últimos 24 meses'], ['year', 'Este ano'], ['last-year', 'Ano passado'], ['custom', 'Escolher meses']]
 const DEFAULT: Definition = { widgets: ['people', 'work', 'attention', 'movement', 'headcount', 'byDepartment', 'turnover', 'sources'], period: '12' }
 
@@ -187,24 +184,44 @@ export function SaveView<D>({ kind, title, view, definition, onClose, onSaved }:
   )
 }
 
-/** O quadro como uma árvore: cada galho é um departamento e cada folha, uma pessoa. A mesma informação está no gráfico por departamento. */
+const WIDTH = 640
+/** Um ramo com `count` folhas, alternadas dos dois lados; as primeiras `fresh` saem à parte, em outra cor. */
+function leaves(from: number, to: number, step: number) {
+  let d = ''
+  for (let i = from; i < to; i++) {
+    const x = 6 + (i + .5) * step, side = i % 2 ? 1 : -1, l = Math.min(15, step * 2.1), tipX = x + l * .72, tipY = 17 + side * l * .78, w = l * .3
+    d += `M${x.toFixed(1)} 17Q${(x + l * .12 - w * .2).toFixed(1)} ${(17 + side * (l * .4 + w * .6)).toFixed(1)} ${tipX.toFixed(1)} ${tipY.toFixed(1)}Q${(x + l * .62 + w * .5).toFixed(1)} ${(17 + side * l * .18).toFixed(1)} ${x.toFixed(1)} 17Z`
+  }
+  return d
+}
+
+/** O quadro como ramos: um por departamento, com uma folha para cada pessoa. */
 function Canopy(c: Context) {
-  const navigate = useNavigate()
-  const groups = c.analytics.groups.DEPARTMENT.filter((g) => g.closing > 0)
-  const people = groups.reduce((s, g) => s + g.closing, 0), unit = Math.max(1, Math.ceil(people / 1400)), key = JSON.stringify(groups)
-  // Com muitos departamentos, os menores formam um galho só.
+  const groups = c.analytics.groups.DEPARTMENT.filter((g) => g.closing > 0), key = JSON.stringify(groups)
+  // Com muitos departamentos, os menores formam um ramo só.
   const branches = useMemo(() => {
-    const shown = groups.slice(0, groups.length > 14 ? 13 : 14), rest = groups.slice(shown.length)
-    return [...shown.map((g) => ({ id: g.id ?? '-', name: g.name ?? 'Não informado', people: g.closing, hires: g.hires })), ...(rest.length ? [{ id: '+', name: `Outros ${rest.length} departamentos`, people: rest.reduce((s, g) => s + g.closing, 0), hires: rest.reduce((s, g) => s + g.hires, 0) }] : [])]
+    const shown = groups.slice(0, groups.length > 12 ? 11 : 12), rest = groups.slice(shown.length)
+    return [...shown.map((g) => ({ id: g.id ?? '-', name: g.name ?? 'Não informado', people: g.closing, hires: g.hires })), ...(rest.length ? [{ id: '+', name: `Outros ${rest.length}`, people: rest.reduce((s, g) => s + g.closing, 0), hires: rest.reduce((s, g) => s + g.hires, 0) }] : [])]
   }, [key])
+  const most = Math.max(1, ...branches.map((b) => b.people)), unit = Math.ceil(most / 90), step = Math.min(15, (WIDTH - 24) / Math.ceil(most / unit))
   const to = (id: string) => c.people({ ...(id === '-' || id === '+' ? {} : { department: id }), onDate: c.analytics.total.last })
   return (
     <div className="canopy">
       <Headline {...c} />
-      {branches.length > 0 && <div className="no-print">
-        <Scene load={canopy} data={branches.map(({ id, people, hires }) => ({ id, people, hires }))} onPick={(id) => navigate(to(id))} fallback={<Engraving plant="copa" />}
-          labels={branches.map((b) => ({ id: b.id, content: <Link to={to(b.id)}>{b.name}<strong>{b.people.toLocaleString('pt-BR')}</strong></Link> }))} />
-        <p className="caption">Cada galho é um departamento e cada folha, {unit === 1 ? 'uma pessoa' : `${unit} pessoas`}. <span className="nowrap"><i />Folhas claras: admissões no período.</span></p>
+      {branches.length > 0 && <div>
+        <ul className="branches">
+          {branches.map((b, i) => {
+            const total = Math.ceil(b.people / unit), fresh = Math.min(total, Math.round(b.hires / unit))
+            return (
+              <li key={b.id} style={{ '--i': i } as CSSProperties}><Link to={to(b.id)}>
+                <span>{b.name}</span>
+                <svg viewBox={`0 0 ${WIDTH} 34`} aria-hidden="true"><path className="stem" d={`M0 17H${(6 + total * step + 4).toFixed(1)}`} /><path d={leaves(0, total - fresh, step)} /><path className="fresh" d={leaves(total - fresh, total, step)} /></svg>
+                <strong>{b.people.toLocaleString('pt-BR')}</strong>
+              </Link></li>
+            )
+          })}
+        </ul>
+        <p className="caption">Cada folha é {unit === 1 ? 'uma pessoa' : `um grupo de ${unit} pessoas`}. <span className="nowrap"><i />Admissões no período.</span></p>
       </div>}
     </div>
   )

@@ -1,25 +1,30 @@
-import { useMemo, useState, type ReactNode } from 'react'
+import { useState, type CSSProperties, type ReactNode } from 'react'
 import { useForm } from 'react-hook-form'
 import { Link, useSearchParams } from 'react-router'
 import { api, useApi, useCan, useSave, type Source } from '../api'
 import { FIELDS } from './People'
 import { ago, CATEGORY, formatValue, METHOD, plural, STATUS } from '../format'
-import { Engraving } from '../botany'
-import type { Root } from '../scene/network'
-import { Scene } from '../scene'
 import { Button, Dialog, Empty, ErrorNote, Field, Input, Loaded, PageHead, Select, sourceColour, SourceTag, Status } from '../ui'
 
-const network = () => import('../scene/network')
-
-/** De onde vem cada dado, à primeira vista. A tabela logo abaixo traz o mesmo, com os detalhes. */
+const ROW = 56
+/** De onde vem cada dado, à primeira vista: a faixa é mais larga quanto mais pessoas a fonte traz e só corre na fonte em dia. A tabela logo abaixo traz o mesmo, com os detalhes. */
 function LivingNetwork({ list }: { list: Source[] }) {
-  const state = (s: Source): Root['state'] => (!s.active ? 'off' : s.stale ? 'late' : s.people === 0 ? 'empty' : 'ok')
-  const shown = [...list].sort((a, b) => Number(b.active) - Number(a.active) || b.people - a.people).slice(0, 10), key = JSON.stringify(shown)
-  const labels = useMemo(() => [
-    ...shown.map((s) => ({ id: s.id, content: <Link to={'/pessoas?source=' + s.id}>{s.name}<strong>{s.people.toLocaleString('pt-BR')}</strong><small className={s.stale ? 'late' : ''}>{!s.active ? 'Pausada' : s.stale ? 'Desatualizada, ' + ago(s.lastReceivedAt!) : s.lastReceivedAt ? 'Recebido ' + ago(s.lastReceivedAt) : 'Nada recebido ainda'}</small></Link> })),
-    { id: '', content: <span className="hub">Cadastro da empresa</span> },
-  ], [key])
-  return <div className="network no-print"><Scene load={network} data={shown.map((s) => ({ id: s.id, people: s.people, state: state(s), colour: sourceColour(s.id) }))} fallback={<Engraving plant="raiz" />} labels={labels} /></div>
+  const shown = [...list].sort((a, b) => Number(b.active) - Number(a.active) || b.people - a.people).slice(0, 8), height = shown.length * ROW
+  const most = Math.max(1, ...shown.map((s) => s.people)), wide = shown.map((s) => Math.max(1.5, s.people / most * 26)), sum = wide.reduce((a, b) => a + b, 0)
+  let at = (height - sum) / 2
+  const flows = shown.map((s, i) => { const from = i * ROW + ROW / 2, to = at + wide[i]! / 2; at += wide[i]!; return { s, width: wide[i]!, d: `M0 ${from}C130 ${from} 170 ${to} 300 ${to}`, on: s.active && !s.stale && s.people > 0 } })
+  return (
+    <div className="network no-print">
+      <ul>{shown.map((s) => (
+        <li key={s.id}><Link to={'/pessoas?source=' + s.id}><SourceTag id={s.id} name={s.name} /><strong>{s.people.toLocaleString('pt-BR')}</strong>
+          <small className={s.active && s.stale ? 'late' : ''}>{!s.active ? 'Pausada' : s.stale ? 'Desatualizada, ' + ago(s.lastReceivedAt!) : s.lastReceivedAt ? 'Recebido ' + ago(s.lastReceivedAt) : 'Nada recebido ainda'}</small></Link></li>
+      ))}</ul>
+      <svg viewBox={`0 0 300 ${height}`} preserveAspectRatio="none" aria-hidden="true" style={{ height }}>
+        {flows.map(({ s, width, d, on }) => <g key={s.id} style={{ color: sourceColour(s.id) }} data-on={on}><path d={d} strokeWidth={width} />{on && <path className="run" d={d} pathLength={100} />}</g>)}
+      </svg>
+      <div className="hub" style={{ '--h': `${sum + 24}px` } as CSSProperties}><b>Cadastro da empresa</b><small>{plural(flows.filter((f) => f.on).length, 'fonte em dia', 'fontes em dia')}</small></div>
+    </div>
+  )
 }
 
 export function Sources() {

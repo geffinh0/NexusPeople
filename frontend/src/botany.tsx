@@ -31,12 +31,22 @@ function fern(a: Point, c: Point, b: Point, reach: number, count = 26) {
     for (const side of [-1, 1]) {
       const angle = way + side * (1.15 - t * .35), tip = along(p, angle, length), mid = along(along(p, angle, length * .5), way, length * .08)
       d += curve(p, mid, tip)
-      for (let k = 1; k < length / 5; k++) {
-        const q = at(p, mid, tip, k / (length / 5))
-        for (const s of [-1, 1]) { const e = along(q, angle + s * .95, 4.6 * (1 - k / (length / 5)) + 1); d += `M${n(q[0])} ${n(q[1])}L${n(e[0])} ${n(e[1])}` }
+      const lobes = Math.floor(length / 4.2)
+      for (let k = 1; k < lobes; k++) for (const s of [-1, 1]) {
+        const rest = 1 - k / lobes, size = 2 + reach * .13 * rest ** .7 * (length / reach)
+        d += leaf(at(p, mid, tip, k / lobes), angle + s * 1.12, size, size * .3)
       }
     }
   }
+  return d
+}
+
+/** Broto enrolado, com os folíolos ainda fechados por fora da espiral. */
+function fiddlehead(root: Point, heart: Point, radius: number) {
+  const spiral: Point[] = [], turns = 2.4
+  for (let i = 0; i <= 90; i++) { const t = i / 90, angle = Math.PI - t * turns * Math.PI * 2; spiral.push(along(heart, -angle, radius * (1 - t) ** .85 + 1)) }
+  let d = curve(root, [spiral[0]![0] - 4, (root[1] + heart[1]) / 2], spiral[0]!) + spiral.map((p, i) => `${i ? 'L' : 'M'}${n(p[0])} ${n(p[1])}`).join('')
+  for (let i = 0; i < 62; i += 3) { const p = spiral[i]!, out = Math.atan2(p[1] - heart[1], p[0] - heart[0]); d += leaf(p, out + .35, radius * .34 * (1 - i / 90), radius * .08) }
   return d
 }
 
@@ -72,11 +82,11 @@ function roots(heart: Point, reach: number) {
 
 const PLANT = {
   copa: () => branch([10, 190], [150, 150], [270, 40], 62, 9) + branch([150, 150], [220, 150], [300, 130], 40, 5),
-  samambaia: () => fern([20, 200], [120, 40], [310, 60], 62),
+  samambaia: () => fern([60, 215], [120, 40], [312, 46], 66, 24) + fiddlehead([40, 215], [44, 112], 21),
   ramo: () => branch([20, 180], [130, 60], [300, 70], 74, 8, 7),
   umbela: () => umbel([200, 210], [180, 120], 86, 11) + umbel([240, 210], [270, 90], 48, 7),
   raiz: () => roots([170, 20], 170),
-  broto: () => curve([160, 210], [150, 150], [165, 95]) + leaf([158, 140], -2.5, 78, 24, 6) + leaf([161, 118], -.55, 88, 26, 7) + leaf([165, 95], -1.5, 58, 14, 5),
+  broto: () => curve([160, 210], [150, 150], [165, 95]) + leaf([158, 140], -2.5, 78, 24, 6) + leaf([161, 118], -.55, 88, 26, 7) + leaf([165, 95], -1.5, 58, 14, 5) + fiddlehead([166, 210], [214, 150], 13),
 }
 export type Plant = keyof typeof PLANT
 

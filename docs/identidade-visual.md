@@ -10,15 +10,15 @@ Definidas como variáveis em `frontend/src/styles.css`, com tema escuro (padrão
 - Manrope: interface.
 - IBM Plex Mono: contagens e atalhos.
 
-## Cenas 3D
+## Plantas e dados
 
 | Onde | O que mostra |
 |---|---|
-| Visão geral | Cada galho é um departamento; cada folha, uma pessoa (ou o número que a legenda disser). Folha clara: admissão no período. Clicar abre a lista. |
-| Integrações | Cada bulbo é uma fonte, ligada ao cadastro por uma raiz mais grossa quanto mais pessoas traz. Só fonte em dia tem fluxo. |
-| Entrada | Jardim, sem dado. |
+| Visão geral | Um ramo por departamento e uma folha por pessoa (ou o grupo que a legenda disser). Folha dourada: admissão no período. Clicar abre a lista. |
+| Integrações | Uma faixa por fonte até o cadastro, mais larga quanto mais pessoas traz. Só a fonte em dia corre; pausada, vazia ou desatualizada fica tracejada. |
+| Entrada | Estufa à noite, sem dado. |
 
-Regras: um arquivo por cena em `src/scene/`, carregado só quando aparece; para de desenhar quando nada muda ou sai da tela; se o computador não acompanha, vira imagem parada; as legendas são links comuns, por teclado e leitor de tela; sem placa de vídeo, fica a lista.
+Dado é desenho vetorial, com número ao lado e link por teclado. Planta realista é imagem pronta, nunca 3D ao vivo: o navegador não chega à mesma qualidade e pesa em computador simples. As cenas estão em `tools/imagens` e se refazem com o Blender.
 
 ## Movimento
 
@@ -26,6 +26,6 @@ De 0,16 a 0,8 segundo, para mostrar de onde algo veio ou o que mudou. Não atras
 
 ## Material de terceiros
 
-- Samambaia (`fern_02`), calathea (`calathea_orbifolia_01`) e casca (`bark_willow`): Poly Haven, domínio público (CC0), reduzidos para a web em `frontend/public/3d`.
+- Modelos `calathea_orbifolia_01`, `anthurium_botany_01`, `fern_02` e `pachira_aquatica_01`: Poly Haven, domínio público (CC0). Luz, estufa e orvalho são nossos.
 - Instrument Serif, Manrope e IBM Plex Mono: SIL Open Font License, servidas pela própria plataforma.
-- three.js e Motion: MIT. Lucide: ISC.
+- Motion: MIT. Lucide: ISC.

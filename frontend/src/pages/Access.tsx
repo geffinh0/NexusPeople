@@ -6,22 +6,23 @@ import { Link, useNavigate } from 'react-router'
 import { api, useApi, useSave, useSession, type Session } from '../api'
 import { Engraving } from '../botany'
 import { setPrefs, usePrefs } from '../prefs'
-import { Scene } from '../scene'
 import { Button, Dialog, ErrorNote, Input, Logo, PageHead, Select } from '../ui'
-
-const garden = () => import('../scene/garden')
 
 const Gate = ({ children }: { children: ReactNode }) => {
   const quiet = usePrefs().motion === 'reduzido'
   return (
     <div className="gate">
-      <div className="gate-brand">
-        <Scene load={garden} data={null} fallback={<Engraving plant="samambaia" />} />
+      <div className="gate-brand" onPointerMove={quiet ? undefined : (e) => {
+        const box = e.currentTarget.getBoundingClientRect()
+        e.currentTarget.style.setProperty('--x', ((e.clientX - box.left) / box.width - .5).toFixed(3))
+        e.currentTarget.style.setProperty('--y', ((e.clientY - box.top) / box.height - .5).toFixed(3))
+      }}>
+        <div className="house" aria-hidden="true"><img src="/imagens/estufa.webp" alt="" /><img src="/imagens/folhas.webp" alt="" /></div>
         <Logo />
         <p>Folha, ponto, benefícios e planilhas continuam onde estão. Aqui eles crescem juntos.</p>
         <button type="button" className="icon" onClick={() => setPrefs({ motion: quiet ? 'completo' : 'reduzido' })}>{quiet ? <Play size={15} aria-hidden="true" /> : <Pause size={15} aria-hidden="true" />}{quiet ? 'Animar' : 'Parar animações'}</button>
       </div>
-      <main>{children}</main>
+      <main><Engraving plant="samambaia" />{children}</main>
     </div>
   )
 }

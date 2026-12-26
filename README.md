@@ -83,7 +83,7 @@ cd frontend && npm install && npm run dev   # http://localhost:5173
 
 ## Aparência
 
-Tema escuro ou claro e menos movimento ficam no rodapé do menu, por navegador. As cenas 3D (entrada, Visão geral e Integrações) só carregam onde aparecem; sem placa de vídeo, a mesma informação vem em texto. Regras e créditos em [identidade visual](docs/identidade-visual.md).
+Tema escuro ou claro e menos movimento ficam no rodapé do menu, por navegador. Regras e créditos em [identidade visual](docs/identidade-visual.md).
 
 ## Limites conhecidos
 
