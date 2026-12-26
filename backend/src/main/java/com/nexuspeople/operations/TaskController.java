@@ -36,7 +36,7 @@ public class TaskController {
     record Page(List<Row> items, long total) {}
     record Event(String kind, String body, String actor, OffsetDateTime createdAt) {}
     record Detail(Row task, String description, String recurrence, UUID createdBy, String creator, OffsetDateTime createdAt, List<UUID> participants,
-                  List<TaskService.Item> items, List<Event> events, boolean canEdit, boolean canWork, boolean canDecide, boolean ownRequest, Context process) {}
+                  List<TaskService.Item> items, List<Event> events, boolean canEdit, boolean canWork, boolean canDecide, boolean ownRequest, boolean covering, Context process) {}
     /** O que quem trabalha em uma etapa precisa saber do processo. openBefore: etapas anteriores ainda abertas. */
     record Context(String template, UUID startedBy, String starter, Map<String, String> fields, int hidden, List<String> openBefore) {}
     record Load(UUID id, String name, long open, long overdue, long week) {}
@@ -74,7 +74,7 @@ public class TaskController {
                      @RequestParam(required = false) LocalDate to, @RequestParam(defaultValue = "0") int page) {
         var where = new StringBuilder(" where ").append(TaskService.visible());
         var params = PeopleFilter.scopeParams();
-        if (scope.equals("mine")) where.append(" and t.assignee_id = ctx_user()");
+        if (scope.equals("mine")) where.append(" and ").append(TaskService.RESPONSIBLE);
         if (state.equals("open")) where.append(" and ").append(OPEN);
         if (state.equals("closed")) where.append(" and not ").append(OPEN);
         if (overdue) where.append(" and t.due_on < (now() at time zone 'America/Sao_Paulo')::date");
@@ -102,7 +102,7 @@ public class TaskController {
                        (select count(*) from process p where p.status = 'OPEN' and""" + " " + ProcessController.visible() + """
                        ) as processes
                 from task t cross join (select (now() at time zone 'America/Sao_Paulo')::date as today) d
-                where t.assignee_id = ctx_user() and""" + " " + OPEN).query(Summary.class).single();
+                where""" + " " + TaskService.RESPONSIBLE + " and " + OPEN).query(Summary.class).single();
     }
 
     /** Quem pode receber tarefas. */
@@ -130,14 +130,15 @@ public class TaskController {
         return db.sql("""
                 select t.description, t.recurrence, t.created_by, coalesce(m.display_name, 'Administrador geral') as creator, t.created_at, t.participants, t.items,
                        """ + " " + TaskService.SELF_APPROVAL + """
-                        as own_request from task t left join membership m on m.user_id = t.created_by where t.id = :id""").param("id", id).query((rs, i) -> {
+                        as own_request,""" + " " + TaskService.COVERED + """
+                        as covering from task t left join membership m on m.user_id = t.created_by where t.id = :id""").param("id", id).query((rs, i) -> {
             UUID creator = rs.getObject("created_by", UUID.class);
-            boolean responsible = me.userId().equals(row.assigneeId()), open = !row.status().equals("DONE") && !row.status().equals("CANCELLED");
+            boolean responsible = me.userId().equals(row.assigneeId()), covering = rs.getBoolean("covering"), open = !row.status().equals("DONE") && !row.status().equals("CANCELLED");
             return new Detail(row, rs.getString("description"), rs.getString("recurrence"), creator, rs.getString("creator"), rs.getObject("created_at", OffsetDateTime.class),
                     Arrays.asList((UUID[]) rs.getArray("participants").getArray()), json.readValue(rs.getString("items"), new TypeReference<>() {}), events,
                     open && (manages || row.processId() == null && me.userId().equals(creator)),
                     row.decision() == null && (manages || responsible || row.processId() == null && me.userId().equals(creator)),
-                    open && row.approval() && responsible && !row.blocked() && me.can(Permission.APPROVALS_DECIDE), rs.getBoolean("own_request"), context);
+                    open && row.approval() && (responsible || covering) && !row.blocked() && me.can(Permission.APPROVALS_DECIDE), rs.getBoolean("own_request"), covering && !responsible, context);
         }).single();
     }
 

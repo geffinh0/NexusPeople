@@ -14,6 +14,8 @@ export interface Session {
   permissions: Permission[]
   scoped: boolean
   companies: { tenantId: string; company: string }[]
+  /** A instalação envia e-mail, então a pessoa pode pedir nova senha sozinha. */
+  passwordByEmail: boolean
   /** A sessão terminou no servidor; a página continua aberta para não perder o que foi digitado. */
   expired?: boolean
 }

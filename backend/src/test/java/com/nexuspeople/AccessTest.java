@@ -92,6 +92,61 @@ class AccessTest extends IntegrationTest {
     }
 
     @Test
+    void novaSenhaPorLinkEncerraSessoesENaoServeParaTomarContaDeOutraEmpresa() {
+        var admin = newCompany();
+        String email = unique("esqueceu") + "@t.test";
+        var person = newUser(admin, Map.of("email", email, "name", "Lia", "roleId", admin.role("Gestor")));
+        UUID user = null;
+        for (var u : admin.get("/api/users")) if (u.get("email").asString().equals(email)) user = id(u);
+        String old = admin.post("/api/users/" + user + "/password-link", null).expect(200).body().get("token").asString();
+        String token = admin.post("/api/users/" + user + "/password-link", null).expect(200).body().get("token").asString();
+        new Client().post("/api/password-resets/preview", Map.of("token", old)).expect(410);
+        assertThat(new Client().post("/api/password-resets/preview", Map.of("token", token)).expect(200).body().get("email").asString()).isEqualTo(email);
+        new Client().post("/api/password-resets/accept", Map.of("token", token, "password", "1234567890")).expect(422);
+        person.get("/api/tasks");
+        new Client().post("/api/password-resets/accept", Map.of("token", token, "password", "outra-senha-bem-longa")).expect(204);
+        new Client().post("/api/password-resets/accept", Map.of("token", token, "password", "outra-senha-bem-longa")).expect(410);
+        person.call("GET", "/api/tasks", null).expect(401);
+        new Client().post("/api/session", Map.of("email", email, "password", PASSWORD)).expect(401);
+        new Client().login(email, "outra-senha-bem-longa");
+        assertThat(admin.get("/api/audit").toString()).contains("PASSWORD_LINK_ISSUED", "PASSWORD_RESET").doesNotContain(token);
+
+        // Quem participa de outra empresa não pode ter o link mostrado a um administrador; o da plataforma gera, e fica registrado.
+        var b = newCompany();
+        String invite = b.post("/api/users", Map.of("email", email, "name", "Lia", "roleId", b.role("Consulta"))).expect(201).body().get("token").asString();
+        new Client().post("/api/invitations/accept", Map.of("token", invite, "password", "outra-senha-bem-longa")).expect(204);
+        admin.post("/api/users/" + user + "/password-link", null).expect(409);
+        admin.post("/api/platform/password-links", Map.of("email", email)).expect(403);
+        assertThat(platform().post("/api/platform/password-links", Map.of("email", email)).expect(200).body().get("token").asString()).isNotBlank();
+        assertThat(b.get("/api/audit").toString()).contains("PASSWORD_LINK_BY_PLATFORM");
+        platform().post("/api/platform/password-links", Map.of("email", "raiz@nexus.test")).expect(403);
+
+        // Ninguém gera o próprio link nem o de quem pode mais.
+        for (var u : admin.get("/api/users")) if (u.get("self").asBoolean()) admin.post("/api/users/" + id(u) + "/password-link", null).expect(403);
+        new Client().post("/api/password-resets", Map.of("email", email)).expect(409); // sem servidor de e-mail
+    }
+
+    @Test
+    void pedidoDeAcessoSoEAtendidoDepoisDoPerfilMudar() {
+        var admin = newCompany();
+        var person = newUser(admin, Map.of("name", "Rita", "roleId", admin.role("Consulta")));
+        person.post("/api/access-requests", Map.of("permission", "PEOPLE_VIEW", "reason", "x")).expect(409);
+        person.post("/api/access-requests", Map.of("permission", "TASKS_USE", "reason", "Cuidar das admissões")).expect(201);
+        person.post("/api/access-requests", Map.of("permission", "TASKS_USE", "reason", "de novo")).expect(409);
+        assertThat(admin.get("/api/notifications").toString()).contains("Rita pediu acesso");
+        person.call("GET", "/api/access-requests", null).expect(403);
+        var open = admin.get("/api/access-requests").get(0);
+        admin.post("/api/access-requests/" + id(open), Map.of("granted", true)).expect(409);
+        admin.post("/api/access-requests/" + id(open), Map.of("granted", false)).expect(422);
+        admin.put("/api/users/" + open.get("membershipId").asString(), Map.of("name", "Rita", "roleId", admin.role("Gestor"), "enabled", true)).expect(204);
+        admin.post("/api/access-requests/" + id(open), Map.of("granted", true)).expect(204);
+        assertThat(admin.get("/api/access-requests")).isEmpty();
+        assertThat(person.get("/api/access-requests/mine").get("requests").get(0).get("status").asString()).isEqualTo("GRANTED");
+        assertThat(person.get("/api/notifications").toString()).contains("Acesso liberado");
+        assertThat(newCompany().get("/api/access-requests/mine").get("requests")).isEmpty();
+    }
+
+    @Test
     void conviteServeUmaVezEExigeSenhaForte() {
         var admin = newCompany();
         String token = admin.post("/api/users", Map.of("email", unique("x") + "@t.test", "name", "X", "roleId", admin.role("Consulta")))
@@ -116,6 +171,14 @@ class AccessTest extends IntegrationTest {
         var session = person.get("/api/session");
         assertThat(session.get("companies")).hasSize(2);
         assertThat(session.get("roleName").asString()).isEqualTo("Consulta");
+
+        // O vínculo com a outra empresa não duplica linhas nem quebra a tela.
+        var self = session.get("user").get("id").asString();
+        person.call("PUT", "/api/session/company", Map.of("tenantId", b.get("/api/company").get("id").asString())).expect(204);
+        var task = id(person.post("/api/tasks", Map.of("title", "Só uma", "assigneeId", self)).expect(201).body());
+        assertThat(person.get("/api/tasks").get("items")).hasSize(1);
+        assertThat(person.get("/api/tasks/" + task).get("creator").asString()).isEqualTo("Multi");
+        person.call("PUT", "/api/session/company", Map.of("tenantId", a.get("/api/company").get("id").asString())).expect(204);
 
         String other = b.get("/api/company").get("id").asString();
         person.put("/api/session/company", Map.of("tenantId", other)).expect(204);

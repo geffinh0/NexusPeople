@@ -3,17 +3,22 @@ import { useForm } from 'react-hook-form'
 import { api, useApi, useSave } from '../api'
 import { formatDateTime, formatTaxId } from '../format'
 import { Button, Dialog, Empty, ErrorNote, Input, Loaded, PageHead, Status } from '../ui'
-import { InviteDialog } from './Admin'
+import { InviteDialog, PasswordLink } from './Admin'
 
 interface CompanyRow { id: string; name: string; taxId: string | null; active: boolean; createdAt: string }
 
 export function Platform() {
   const [creating, setCreating] = useState(false)
   const [token, setToken] = useState<string>()
+  const [asking, setAsking] = useState(false)
+  const [email, setEmail] = useState('')
+  const [link, setLink] = useState<string | null>()
+  const password = useSave((address: string) => api<{ token: string | null }>('POST', '/platform/password-links', { email: address }), undefined, (r) => { setAsking(false); setLink(r.token) })
   const toggle = useSave((c: CompanyRow) => api('PUT', '/platform/companies/' + c.id, { active: !c.active }), 'Situação da empresa alterada.')
   return (
     <>
       <PageHead title="Empresas" lead="Você administra as empresas, mas não vê os dados delas, a menos que receba um convite.">
+        <Button onClick={() => { setEmail(''); setAsking(true) }}>Nova senha para uma conta</Button>
         <Button kind="primary" onClick={() => setCreating(true)}>Criar empresa</Button>
       </PageHead>
       <ErrorNote error={toggle.error} />
@@ -33,6 +38,17 @@ export function Platform() {
           </div>
         )}
       </Loaded>
+      {asking && (
+        <Dialog title="Nova senha para uma conta" onClose={() => setAsking(false)}>
+          <form onSubmit={(e) => { e.preventDefault(); password.mutate(email) }}>
+            <p>Para quando quem administra uma empresa perdeu a senha, ou para quem participa de mais de uma. As empresas da pessoa veem este pedido na auditoria.</p>
+            <Input label="E-mail da conta" type="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
+            <ErrorNote error={password.error} />
+            <div className="form-actions"><Button type="submit" kind="primary" busy={password.isPending}>Gerar link</Button><Button kind="quiet" onClick={() => setAsking(false)}>Cancelar</Button></div>
+          </form>
+        </Dialog>
+      )}
+      {link !== undefined && <PasswordLink token={link} name={email} onClose={() => setLink(undefined)} />}
       {creating && <CreateCompany onClose={(t) => { setCreating(false); setToken(t) }} />}
       {token && <InviteDialog token={token} onClose={() => setToken(undefined)} />}
     </>

@@ -34,7 +34,7 @@ class SecurityConfig {
                 .exceptionHandling(e -> e.authenticationEntryPoint(new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)))
                 .authorizeHttpRequests(a -> a
                         .requestMatchers(HttpMethod.GET, "/api/session").permitAll()
-                        .requestMatchers(HttpMethod.POST, "/api/session", "/api/invitations/preview", "/api/invitations/accept").permitAll()
+                        .requestMatchers(HttpMethod.POST, "/api/session", "/api/password-resets", "/api/password-resets/preview", "/api/password-resets/accept", "/api/invitations/preview", "/api/invitations/accept").permitAll()
                         .requestMatchers("/actuator/health", "/error").permitAll()
                         .anyRequest().authenticated())
                 .addFilterBefore(new SessionFilter(sessions), UsernamePasswordAuthenticationFilter.class)

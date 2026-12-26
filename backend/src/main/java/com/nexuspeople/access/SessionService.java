@@ -67,7 +67,7 @@ public class SessionService {
         var account = findAccount(email);
         if (!passwordMatches(account, password)) {
             recordFailure(email);
-            account.ifPresent(this::auditFailure);
+            account.ifPresent(a -> auditEverywhere(a, "LOGIN_FAILED"));
             return Optional.empty();
         }
         db.sql("delete from login_failure where email = :email and ip = :ip")
@@ -75,14 +75,14 @@ public class SessionService {
         return Optional.of(open(account.get(), null, PASSWORD));
     }
 
-    /** Cada empresa a que a pessoa tem acesso vê a tentativa na própria auditoria; sem empresa, fica na da plataforma. */
-    private void auditFailure(Account account) {
+    /** Cada empresa a que a pessoa tem acesso vê o fato na própria auditoria; sem empresa, fica na da plataforma. */
+    void auditEverywhere(Account account, String action) {
         scope.enter(account.id(), null, false);
         var companies = memberships(account.id());
-        if (companies.isEmpty()) audit.write(null, account.id(), account.email(), "LOGIN_FAILED", null, null, Map.of());
+        if (companies.isEmpty()) audit.write(null, account.id(), account.email(), action, null, null, Map.of());
         for (var company : companies) {
             scope.enter(account.id(), company.tenantId(), false);
-            audit.write(company.tenantId(), account.id(), displayName(account, company.tenantId()), "LOGIN_FAILED", null, null, Map.of());
+            audit.write(company.tenantId(), account.id(), displayName(account, company.tenantId()), action, null, null, Map.of());
         }
     }
 
@@ -148,8 +148,10 @@ public class SessionService {
                 .optional();
     }
 
+    /** Fora do contexto de qualquer empresa, onde a pessoa enxerga todos os seus vínculos; quem chama entra depois no que precisar. */
     @Transactional
     public List<Membership> memberships(UUID userId) {
+        scope.enter(userId, null, false);
         return db.sql("""
                 select m.tenant_id, t.name as company from membership m join tenant t on t.id = m.tenant_id
                 where m.user_id = :user and m.status = 'ACTIVE' and t.active order by lower(t.name)""")

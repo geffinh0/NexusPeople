@@ -1,6 +1,7 @@
 package com.nexuspeople.access;
 
 import com.nexuspeople.shared.ApiException;
+import com.nexuspeople.shared.Mailer;
 import com.nexuspeople.shared.NexusProperties;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
@@ -24,17 +25,22 @@ class SessionController {
     record CompanyChoice(@NotNull UUID tenantId) {}
     record Token(@NotBlank String token) {}
     record Acceptance(@NotBlank String token, @NotBlank(message = "Informe a senha.") String password) {}
+    record EmailInput(@NotBlank(message = "Informe o e-mail.") String email) {}
     record User(UUID id, String email, String name, boolean platformAdmin) {}
     record View(User user, UUID tenantId, String roleName, Set<Permission> permissions, boolean scoped,
-                List<SessionService.Membership> companies) {}
+                List<SessionService.Membership> companies, boolean passwordByEmail) {}
 
     private final SessionService sessions;
     private final InvitationService invitations;
+    private final PasswordResetService resets;
+    private final Mailer mailer;
     private final boolean secure;
 
-    SessionController(SessionService sessions, InvitationService invitations, NexusProperties properties) {
+    SessionController(SessionService sessions, InvitationService invitations, PasswordResetService resets, Mailer mailer, NexusProperties properties) {
         this.sessions = sessions;
         this.invitations = invitations;
+        this.resets = resets;
+        this.mailer = mailer;
         this.secure = properties.cookieSecure();
     }
 
@@ -42,8 +48,8 @@ class SessionController {
     @PreAuthorize("permitAll()")
     View current() {
         return Actor.current().map(a -> new View(new User(a.userId(), a.email(), a.name(), a.platformAdmin()), a.tenantId(), a.roleName(),
-                        a.permissions(), !a.departmentIds().isEmpty() || !a.unitIds().isEmpty(), sessions.memberships(a.userId())))
-                .orElse(new View(null, null, null, Set.of(), false, List.of()));
+                        a.permissions(), !a.departmentIds().isEmpty() || !a.unitIds().isEmpty(), sessions.memberships(a.userId()), mailer.enabled()))
+                .orElse(new View(null, null, null, Set.of(), false, List.of(), mailer.enabled()));
     }
 
     @PostMapping("/api/session")
@@ -89,6 +95,25 @@ class SessionController {
                 "Já existe uma conta com este e-mail e a senha não confere. Use a senha da sua conta."));
         setCookie(response, token, Duration.ofHours(SessionService.LIFETIME_HOURS));
     }
+
+    /** A resposta é a mesma existindo ou não a conta. */
+    @PostMapping("/api/password-resets")
+    @PreAuthorize("permitAll()")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void askPassword(@Valid @RequestBody EmailInput body) { resets.ask(body.email()); }
+
+    @PostMapping("/api/password-resets/preview")
+    @PreAuthorize("permitAll()")
+    PasswordResetService.Preview previewReset(@Valid @RequestBody Token body) { return resets.preview(body.token()); }
+
+    @PostMapping("/api/password-resets/accept")
+    @PreAuthorize("permitAll()")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void acceptReset(@Valid @RequestBody Acceptance body) { resets.accept(body.token(), body.password()); }
+
+    @PostMapping("/api/platform/password-links")
+    @PreAuthorize("hasAuthority('PLATFORM_ADMIN')")
+    PasswordResetService.Link platformReset(@Valid @RequestBody EmailInput body) { return resets.issueByPlatform(body.email()); }
 
     private void setCookie(HttpServletResponse response, String value, Duration age) {
         response.addHeader(HttpHeaders.SET_COOKIE, ResponseCookie.from(SessionFilter.COOKIE, value)

@@ -4,8 +4,8 @@ import { useForm } from 'react-hook-form'
 import { api, download, useApi, useCan, useSave, useStructure, type Permission, type StructureItem, type StructureKind } from '../api'
 import { Link } from 'react-router'
 import { useAddress } from '../params'
-import { formatDate, formatDateTime, formatTaxId, METHOD, plural, STRUCTURE } from '../format'
-import { Button, CheckList, CopyLink, Dialog, Empty, ErrorNote, Input, Loaded, PageHead, Select, Status } from '../ui'
+import { ago, formatDate, formatDateTime, formatTaxId, METHOD, plural, STRUCTURE } from '../format'
+import { Button, CheckList, CopyLink, Dialog, Empty, ErrorNote, Field, Input, Loaded, PageHead, Select, Status } from '../ui'
 import { FIELDS } from './People'
 
 interface User { id: string; email: string; name: string; roleId: string; roleName: string; status: 'INVITED' | 'ACTIVE' | 'DISABLED'; departmentIds: string[]; unitIds: string[]; self: boolean }
@@ -29,13 +29,17 @@ export function Users() {
   const [editing, setEditing] = useState<User | 'new'>()
   const [invite, setInvite] = useState<Invite>()
   const structure = useStructure()
+  const users = useApi<User[]>('/users')
   const renew = useSave((id: string) => api<Invite>('POST', `/users/${id}/invitation`), undefined, setInvite)
+  const [link, setLink] = useState<{ token: string | null; name: string }>()
+  const password = useSave((u: User) => api<{ token: string | null }>('POST', `/users/${u.id}/password-link`).then((r) => ({ ...r, name: u.name })), undefined, setLink)
   const names = (u: User) => [...u.departmentIds, ...u.unitIds].map((id) => [...(structure.data?.DEPARTMENTS ?? []), ...(structure.data?.UNITS ?? [])].find((i) => i.id === id)?.name).filter(Boolean).join(', ')
   return (
     <>
       <PageHead title="Usuários">{can('USERS_MANAGE') && <Button kind="primary" onClick={() => setEditing('new')}>Convidar usuário</Button>}</PageHead>
-      <ErrorNote error={renew.error} />
-      <Loaded query={useApi<User[]>('/users')}>
+      <ErrorNote error={renew.error ?? password.error} />
+      {can('USERS_MANAGE') && <AccessRequests onEdit={(id) => setEditing(users.data?.find((u) => u.id === id))} />}
+      <Loaded query={users}>
         {(list) => (
           <div className="table-wrap">
             <table>
@@ -47,6 +51,7 @@ export function Users() {
                     <td><Status tone={u.status === 'ACTIVE' ? 'ok' : u.status === 'INVITED' ? 'warn' : 'off'}>{MEMBER_STATUS[u.status]}</Status></td>
                     <td className="row-actions">{u.self ? <span className="muted">Você</span> : can('USERS_MANAGE') && <>
                       {u.status === 'INVITED' && <Button kind="quiet" onClick={() => renew.mutate(u.id)}>Novo link</Button>}
+                      {u.status === 'ACTIVE' && <Button kind="quiet" aria-label={`Nova senha para ${u.name}`} onClick={() => confirm(`Gerar um link para ${u.name} criar outra senha? A senha atual continua valendo até o link ser usado.`) && password.mutate(u)}>Nova senha</Button>}
                       <Button kind="quiet" aria-label={`Editar ${u.name}`} onClick={() => setEditing(u)}>Editar</Button></>}</td>
                   </tr>
                 ))}
@@ -57,7 +62,52 @@ export function Users() {
       </Loaded>
       {editing && <UserForm user={editing === 'new' ? undefined : editing} onClose={(i) => { setEditing(undefined); setInvite(i) }} />}
       {invite && <InviteDialog {...invite} onClose={() => setInvite(undefined)} />}
+      {link && <PasswordLink {...link} onClose={() => setLink(undefined)} />}
     </>
+  )
+}
+
+/** @param token nulo quando o link foi só por e-mail */
+export function PasswordLink({ token, name, onClose }: { token: string | null; name: string; onClose: () => void }) {
+  return (
+    <Dialog title="Link de nova senha" onClose={onClose}>
+      <p>{token ? `Envie este link só para ${name}, por um canal em que você tenha certeza de quem está do outro lado.` : `O link foi para o e-mail de ${name}.`} Ele vale por 24 horas e funciona uma única vez. Ninguém além da pessoa vê a senha.</p>
+      {token && <CopyLink url={`${location.origin}/senha#${token}`} />}
+    </Dialog>
+  )
+}
+
+interface AccessRequest { id: string; membershipId: string; name: string; roleName: string; label: string; reason: string; createdAt: string; has: boolean }
+
+function AccessRequests({ onEdit }: { onEdit: (membershipId: string) => void }) {
+  const query = useApi<AccessRequest[]>('/access-requests')
+  const [refusing, setRefusing] = useState<AccessRequest>()
+  const [why, setWhy] = useState('')
+  const answer = useSave(({ id, ...body }: { id: string; granted: boolean; answer?: string }) => api('POST', '/access-requests/' + id, body), 'Resposta enviada.', () => { setRefusing(undefined); setWhy('') })
+  if (!query.data?.length) return null
+  return (
+    <section className="panel">
+      <h2>Pedidos de acesso</h2>
+      <ul className="history">
+        {query.data.map((r) => (
+          <li key={r.id}>
+            <p><b>{r.name}</b> ({r.roleName}) quer: {r.label}</p><p className="prose">{r.reason}</p><small>{ago(r.createdAt)}</small>
+            <div className="actions">{r.has ? <Button kind="primary" busy={answer.isPending} onClick={() => answer.mutate({ id: r.id, granted: true })}>Avisar que foi liberado</Button> : <Button onClick={() => onEdit(r.membershipId)}>Ajustar acesso</Button>}
+              <Button kind="quiet" onClick={() => setRefusing(r)}>Recusar</Button></div>
+          </li>
+        ))}
+      </ul>
+      <ErrorNote error={!refusing && answer.error} />
+      {refusing && (
+        <Dialog title="Recusar pedido de acesso" onClose={() => setRefusing(undefined)}>
+          <form onSubmit={(e) => { e.preventDefault(); answer.mutate({ id: refusing.id, granted: false, answer: why }) }}>
+            <Field label={`Motivo, que ${refusing.name} vai ler`}>{(ids) => <textarea rows={3} required maxLength={1000} value={why} onChange={(e) => setWhy(e.target.value)} {...ids} />}</Field>
+            <ErrorNote error={answer.error} />
+            <div className="form-actions"><Button type="submit" kind="danger" busy={answer.isPending}>Recusar</Button><Button kind="quiet" onClick={() => setRefusing(undefined)}>Cancelar</Button></div>
+          </form>
+        </Dialog>
+      )}
+    </section>
   )
 }
 
@@ -268,8 +318,8 @@ function CompanyForm({ company }: { company: { name: string; taxId: string | nul
 }
 
 const ACTIONS: Record<string, string> = {
-  LOGIN: 'Entrou', LOGIN_FAILED: 'Errou a senha', LOGOUT: 'Saiu', COMPANY_ENTERED: 'Entrou nesta empresa', PASSWORD_CHANGED: 'Alterou a própria senha', PASSWORD_CHANGE_FAILED: 'Errou a senha ao tentar alterá-la', AUDIT_EXPORTED: 'Exportou a auditoria',
-  USER_INVITED: 'Convidou usuário', INVITATION_RENEWED: 'Gerou novo link de convite', INVITATION_ACCEPTED: 'Aceitou o convite', USER_ACCESS_CHANGED: 'Alterou acesso de usuário',
+  LOGIN: 'Entrou', LOGIN_FAILED: 'Errou a senha', LOGOUT: 'Saiu', COMPANY_ENTERED: 'Entrou nesta empresa', PASSWORD_CHANGED: 'Alterou a própria senha', PASSWORD_CHANGE_FAILED: 'Errou a senha ao tentar alterá-la', PASSWORD_LINK_ISSUED: 'Gerou link de nova senha', PASSWORD_LINK_ASKED: 'Pediu nova senha por e-mail', PASSWORD_LINK_BY_PLATFORM: 'Recebeu link de nova senha da plataforma', PASSWORD_RESET: 'Criou nova senha pelo link', AUDIT_EXPORTED: 'Exportou a auditoria',
+  USER_INVITED: 'Convidou usuário', INVITATION_RENEWED: 'Gerou novo link de convite', INVITATION_ACCEPTED: 'Aceitou o convite', USER_ACCESS_CHANGED: 'Alterou acesso de usuário', ACCESS_REQUESTED: 'Pediu acesso', ACCESS_ANSWERED: 'Respondeu a pedido de acesso', SUBSTITUTE_SET: 'Indicou substituto para aprovações', SUBSTITUTE_REMOVED: 'Encerrou substituição',
   ROLE_CREATED: 'Criou perfil', ROLE_CHANGED: 'Alterou perfil', ROLE_DELETED: 'Excluiu perfil',
   COMPANY_CREATED: 'Criou a empresa', COMPANY_CHANGED: 'Alterou dados da empresa', COMPANY_ACTIVATED: 'Reativou empresa', COMPANY_SUSPENDED: 'Suspendeu empresa',
   STRUCTURE_CREATED: 'Adicionou à estrutura', STRUCTURE_CHANGED: 'Alterou a estrutura',

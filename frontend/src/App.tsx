@@ -1,6 +1,7 @@
+import { useState } from 'react'
 import { Link, Navigate, NavLink, Outlet, Route, Routes, useLocation } from 'react-router'
 import { useCan, useSession, type Permission, type Session } from './api'
-import { AcceptInvitation, Account, Login, SignInAgain } from './pages/Access'
+import { AcceptInvitation, Account, AskAccess, Login, ResetPassword, SignInAgain } from './pages/Access'
 import { AuditLog, Company, Roles, Structure, Users } from './pages/Admin'
 import { Assistant } from './pages/Assistant'
 import { AutomationPage, Automations } from './pages/Automations'
@@ -19,12 +20,13 @@ import { Authorities, Compare, Sources } from './pages/Sources'
 import { Calendar, NotificationsPage, Processes, ProcessPage, Requests, TaskPage, Tasks, Templates, Workload } from './pages/Tasks'
 import { ADMIN, useAreas } from './nav'
 import { Shell } from './Shell'
-import { Empty, Loaded } from './ui'
+import { Button, Empty, Loaded } from './ui'
 
 export function App() {
   const session = useSession()
   const path = useLocation().pathname
   if (path === '/convite') return <AcceptInvitation />
+  if (path === '/senha') return <ResetPassword />
   return (
     <Loaded query={session}>
       {(s) => !s.user ? <Login /> : (
@@ -108,7 +110,20 @@ function Home({ session }: { session: Session }) {
 }
 
 function Need({ permission, children }: { permission: Permission; children: React.ReactNode }) {
-  return useCan()(permission) ? children : <Empty title="Você não tem acesso a esta área"><p>Se precisar dela, fale com quem administra a empresa.</p></Empty>
+  return useCan()(permission) ? children : <NoAccess permission={permission} />
+}
+
+function NoAccess({ permission }: { permission?: Permission }) {
+  const [asking, setAsking] = useState(false)
+  return (
+    <>
+    <Empty title="Você não tem acesso a esta área">
+      <p>Se precisar dela, peça a quem administra a empresa.</p>
+      {useSession().data?.tenantId && <Button onClick={() => setAsking(true)}>Pedir acesso</Button>}
+    </Empty>
+    {asking && <AskAccess permission={permission} onClose={() => setAsking(false)} />}
+    </>
+  )
 }
 
 function AdminStart() {
@@ -119,7 +134,7 @@ function AdminStart() {
 
 function AdminTabs() {
   const can = useCan()
-  if (!ADMIN.some(([, , p]) => can(p))) return <Empty title="Você não tem acesso a esta área"><p>Se precisar dela, fale com quem administra a empresa.</p></Empty>
+  if (!ADMIN.some(([, , p]) => can(p))) return <NoAccess />
   return <Tabs />
 }
 

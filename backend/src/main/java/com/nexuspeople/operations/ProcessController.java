@@ -82,7 +82,8 @@ public class ProcessController {
         static Data of(JdbcClient db, ObjectMapper json, UUID id) {
             return db.sql("""
                     select p.fields, p.restricted || array(select f ->> 'label' from jsonb_array_elements(pt.fields) f where (f ->> 'restricted')::boolean) as restricted, p.started_by, m.display_name as starter, pt.name as template,
-                           exists (select 1 from task t where t.process_id = p.id and t.approval and t.assignee_id = ctx_user()) as approver
+                           exists (select 1 from task t where t.process_id = p.id and t.approval and """ + " " + TaskService.RESPONSIBLE + """
+                           ) as approver
                     from process p left join process_template pt on pt.id = p.template_id left join membership m on m.user_id = p.started_by where p.id = :id""")
                     .param("id", id).query((rs, i) -> {
                         Map<String, String> fields = json.readValue(rs.getString("fields"), new TypeReference<LinkedHashMap<String, String>>() {});
@@ -114,7 +115,7 @@ public class ProcessController {
     /** Processos (alias p) que a pessoa pode ver: os que pediu, os que têm etapa dela ou, com a permissão de gerenciar, todos. */
     public static String visible() {
         return Actor.require().can(Permission.TASKS_MANAGE) ? "true"
-                : "(p.started_by = ctx_user() or exists (select 1 from task v where v.process_id = p.id and (v.assignee_id = ctx_user() or ctx_user() = any(v.participants))))";
+                : "(p.started_by = ctx_user() or exists (select 1 from task t where t.process_id = p.id and (" + TaskService.RESPONSIBLE + " or ctx_user() = any(t.participants))))";
     }
 
     private static String select() {

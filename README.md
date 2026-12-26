@@ -16,7 +16,7 @@ Camada que conecta os sistemas de RH que a empresa já usa. Visão, módulos e f
 - Vagas e candidatos: etapas, currículo e contratação que cria o cadastro e inicia a admissão.
 - Regras da empresa: prazos calculados pela admissão, feriados locais, quem pede não aprova e prazos de guarda.
 - Privacidade (LGPD): pedidos de titulares, exportação dos dados de uma pessoa e anonimização depois do prazo.
-- E-mail: convites e avisos, quando há um servidor SMTP configurado.
+- E-mail: convites, nova senha e avisos, quando há um servidor SMTP configurado.
 
 A [Fase 0](docs/fase-0-levantamento.md) precisa ser preenchida com quem opera o RH.
 
@@ -93,7 +93,7 @@ Tema escuro ou claro e menos movimento ficam no rodapé do menu, por navegador. 
 - Prazos calculados são um ponto de partida: o de férias cobre só o primeiro ciclo, e nenhum considera afastamentos ou convenção coletiva.
 - Uma mudança de lotação é registrada a partir do dia em que passa a valer; não há agendamento para o futuro. Na importação, ela vale do dia do envio. O histórico de lotação anterior a esta versão não existe: vale a lotação que estava no cadastro.
 - Juntar cadastros repetidos não pode ser desfeito.
-- Não há "esqueci minha senha", segundo fator nem login corporativo. A base para o Microsoft 365 está pronta: veja o [roteiro](docs/login-microsoft-365.md).
+- Nova senha é por link de uso único: por e-mail, quando há servidor, ou gerado por quem administra. Não há segundo fator nem login corporativo. A base para o Microsoft 365 está pronta: veja o [roteiro](docs/login-microsoft-365.md).
 - Documentos: PDF, JPG, PNG, DOCX e XLSX de até 10 MB, sem antivírus. O conteúdo não é pesquisável.
 - Nada é apagado sozinho: ao fim do prazo de guarda, alguém confirma em Privacidade. Os prazos iniciais (5 anos para desligados, 12 meses para candidatos) precisam do aval do jurídico.
 - Anonimizar também retira de tarefas, conversas e outros textos o nome completo, o CPF e os contatos. Apelidos, nomes incompletos e nomes iguais ao de outra pessoa do cadastro ficam.

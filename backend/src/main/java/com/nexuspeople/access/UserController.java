@@ -47,12 +47,14 @@ public class UserController {
     private final InvitationService invitations;
     private final Audit audit;
     private final Mailer mailer;
+    private final PasswordResetService resets;
 
-    UserController(JdbcClient db, InvitationService invitations, Audit audit, Mailer mailer) {
+    UserController(JdbcClient db, InvitationService invitations, Audit audit, Mailer mailer, PasswordResetService resets) {
         this.db = db;
         this.invitations = invitations;
         this.audit = audit;
         this.mailer = mailer;
+        this.resets = resets;
     }
 
     @GetMapping("/api/users")
@@ -90,6 +92,17 @@ public class UserController {
         if (!target.status().equals("INVITED")) throw ApiException.conflict("Esta pessoa já aceitou o convite.");
         audit.record("INVITATION_RENEWED", "USER", id, Map.of("user", target.name()));
         return new InviteLink(invitations.issue(Actor.require().tenantId(), id), mailer.enabled());
+    }
+
+    /** Link de uso único para a pessoa criar outra senha. Quem administra nunca escolhe nem vê a senha. */
+    @PostMapping("/api/users/{id}/password-link")
+    @PreAuthorize("hasAuthority('USERS_MANAGE')")
+    public PasswordResetService.Link passwordLink(@PathVariable UUID id) {
+        var target = target(id);
+        if (!target.status().equals("ACTIVE")) throw ApiException.conflict(target.status().equals("INVITED") ? "Esta pessoa ainda não aceitou o convite. Gere um novo link de convite." : "O acesso desta pessoa está desligado.");
+        var link = resets.issueFor(target.userId());
+        audit.record("PASSWORD_LINK_ISSUED", "USER", id, Map.of("user", target.name()));
+        return link;
     }
 
     @PutMapping("/api/users/{id}")

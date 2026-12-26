@@ -119,6 +119,34 @@ class MailTest extends IntegrationTest {
     }
 
     @Test
+    void esqueciASenhaSoRespondePorEmail() throws Exception {
+        var c = newCompany();
+        String email = unique("esqueci") + "@exemplo.test";
+        newUser(c, Map.of("email", email, "name", "Rui", "roleId", c.role("Consulta")));
+        for (int i = 0; i < 50 && to(email).isEmpty(); i++) Thread.sleep(100);
+        RECEIVED.clear();
+        new Client().post("/api/password-resets", Map.of("email", "ninguem@exemplo.test")).expect(204);
+        var out = new Client();
+        out.post("/api/password-resets", Map.of("email", email)).expect(204);
+        out.post("/api/password-resets", Map.of("email", email)).expect(204);
+        for (int i = 0; i < 50 && to(email).isEmpty(); i++) Thread.sleep(100);
+        Thread.sleep(300);
+        assertThat(RECEIVED).as("um só, e nada para quem não tem conta").hasSize(1);
+        var link = java.util.regex.Pattern.compile("https://pessoas\\.exemplo\\.test/senha#(\\S+)").matcher(to(email).getFirst());
+        assertThat(link.find()).isTrue();
+        new Client().post("/api/password-resets/accept", Map.of("token", link.group(1), "password", "outra-senha-bem-longa")).expect(204);
+        new Client().login(email, "outra-senha-bem-longa");
+        for (int i = 0; i < 3; i++) out.post("/api/password-resets", Map.of("email", email)).expect(204);
+        out.post("/api/password-resets", Map.of("email", email)).expect(429);
+        // Com servidor de e-mail, quem administra não vê o link.
+        for (var u : c.get("/api/users")) if (u.get("email").asString().equals(email)) {
+            var answer = c.post("/api/users/" + id(u) + "/password-link", null).expect(200).body();
+            assertThat(answer.get("emailed").asBoolean()).isTrue();
+            assertThat(answer.get("token").isNull()).isTrue();
+        }
+    }
+
+    @Test
     void conviteTambemVaiPorEmail() throws Exception {
         var c = newCompany();
         String email = unique("convite") + "@exemplo.test";

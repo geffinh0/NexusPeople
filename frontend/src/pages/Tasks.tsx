@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { Link, useNavigate, useParams } from 'react-router'
 import { useAddress } from '../params'
-import { api, ApiError, useApi, useCan, useSave } from '../api'
+import { api, ApiError, useApi, useCan, useSave, useSession } from '../api'
 import { ago, formatDate, formatDateTime, plural, today } from '../format'
 import { Button, CheckList, Dialog, Empty, ErrorNote, Field, Input, Loaded, PageHead, Select, Status } from '../ui'
 import { Avatar } from '../botany'
@@ -21,7 +21,7 @@ export interface TaskRow {
 interface Item { text: string; done: boolean }
 interface Detail {
   task: TaskRow; description: string; recurrence: string; createdBy: string; creator: string; createdAt: string; participants: string[]; items: Item[]
-  events: { kind: string; body: string; actor: string; createdAt: string }[]; canEdit: boolean; canWork: boolean; canDecide: boolean; ownRequest: boolean
+  events: { kind: string; body: string; actor: string; createdAt: string }[]; canEdit: boolean; canWork: boolean; canDecide: boolean; ownRequest: boolean; covering: boolean
   process: { template: string | null; startedBy: string; starter: string | null; fields: Record<string, string>; hidden: number; openBefore: string[] } | null
 }
 interface ProcessRow {
@@ -174,6 +174,7 @@ function TaskView({ d }: { d: Detail }) {
       <Link className="back" to={t.processId ? '/processos/' + t.processId : '/tarefas'}>← {t.process ?? 'Tarefas'}</Link>
       <PageHead title={t.title} lead={<><Status tone={tone(t)}>{label(t)}</Status> {t.approval && 'Aprovação'}</>}>{d.canEdit && <Button onClick={() => setEditing(true)}>Editar</Button>}</PageHead>
       {t.blocked && open && <p className="note">Esta etapa espera uma aprovação anterior no processo.</p>}
+      {d.covering && <p className="note">Você decide no lugar de {t.assignee}.</p>}
       {d.canDecide && d.ownRequest && <p className="note note-warn">O pedido é seu ou veio de uma automação sua, então outra pessoa precisa aprovar. Passe esta aprovação para alguém em Editar.</p>}
       {d.canDecide && d.process && d.process.openBefore.length > 0 && <p className="note note-warn">Etapas anteriores ainda em aberto: {d.process.openBefore.join(', ')}.</p>}
       <div className="split">
@@ -398,6 +399,58 @@ function RequestForm({ template, onClose }: { template: Requestable; onClose: ()
   )
 }
 
+interface Substitution { userId: string; name: string; substituteId: string; substitute: string; startsOn: string; endsOn: string; active: boolean }
+
+/** Quem decide as aprovações de uma pessoa enquanto ela estiver fora. */
+export function SubstituteOf({ user }: { user: string }) {
+  const me = useSession().data?.user?.id
+  const query = useApi<Substitution[]>('/substitutes'), people = useUsers()
+  const empty = { substituteId: '', startsOn: today(), endsOn: '' }
+  const [form, setForm] = useState<typeof empty>()
+  const save = useSave((v: typeof empty) => api('PUT', '/substitutes/' + user, v), 'Substituto indicado. Os dois foram avisados.', () => setForm(undefined))
+  const remove = useSave(() => api('DELETE', '/substitutes/' + user), 'Substituição encerrada.')
+  return (
+    <Loaded query={query}>
+      {(all) => {
+        const current = all.find((s) => s.userId === user), covering = user === me ? all.filter((s) => s.substituteId === me) : []
+        return (
+          <>
+            {current ? <p><b>{current.substitute}</b> decide {current.startsOn === current.endsOn ? `em ${formatDate(current.startsOn)}` : `de ${formatDate(current.startsOn)} a ${formatDate(current.endsOn)}`}.</p>
+              : <p>Vai se ausentar? Escolha quem decide as aprovações enquanto isso. Ninguém aprova o próprio pedido, nem como substituto.</p>}
+            {covering.map((s) => <p key={s.userId}>Você decide no lugar de <b>{s.name}</b> de {formatDate(s.startsOn)} a {formatDate(s.endsOn)}.</p>)}
+            {!form && <div className="actions"><Button onClick={() => setForm(current ? { substituteId: current.substituteId, startsOn: current.startsOn, endsOn: current.endsOn } : empty)}>{current ? 'Alterar' : 'Indicar substituto'}</Button>
+              {current && <Button kind="quiet" busy={remove.isPending} onClick={() => remove.mutate(undefined)}>Encerrar</Button>}</div>}
+            {form && (
+              <form onSubmit={(e) => { e.preventDefault(); save.mutate(form) }}>
+                <Select label="Quem substitui" required empty="Escolha…" options={people.data?.filter((p) => p.decides && p.id !== user).map((p) => [p.id, p.name]) ?? []} value={form.substituteId} onChange={(e) => setForm({ ...form, substituteId: e.target.value })} />
+                <Input label="De" type="date" required value={form.startsOn} onChange={(e) => setForm({ ...form, startsOn: e.target.value })} />
+                <Input label="Até" type="date" required min={form.startsOn} value={form.endsOn} onChange={(e) => setForm({ ...form, endsOn: e.target.value })} />
+                <ErrorNote error={save.error} />
+                <div className="form-actions"><Button type="submit" kind="primary" busy={save.isPending}>Salvar</Button><Button kind="quiet" onClick={() => setForm(undefined)}>Cancelar</Button></div>
+              </form>
+            )}
+            <ErrorNote error={remove.error} />
+          </>
+        )
+      }}
+    </Loaded>
+  )
+}
+
+/** Quem gerencia as tarefas indica o substituto de quem faltou sem avisar. */
+function Substitutions() {
+  const people = useUsers(), all = useApi<Substitution[]>('/substitutes')
+  const [user, setUser] = useState('')
+  return (
+    <section className="panel narrow setting">
+      <h2>Substitutos para aprovações</h2>
+      {all.data?.map((s) => <p key={s.userId}><b>{s.substitute}</b> no lugar de <b>{s.name}</b>, de {formatDate(s.startsOn)} a {formatDate(s.endsOn)}{!s.active && ' (ainda não começou)'}</p>)}
+      <Select label="Quem está fora" empty="Escolha…" options={people.data?.filter((p) => p.decides).map((p) => [p.id, p.name]) ?? []} value={user} onChange={(e) => setUser(e.target.value)} />
+      {user && <SubstituteOf key={user} user={user} />}
+    </section>
+  )
+}
+
 export function Workload() {
   return (
     <>
@@ -410,6 +463,7 @@ export function Workload() {
           </table></div>
         )}
       </Loaded>
+      <Substitutions />
     </>
   )
 }

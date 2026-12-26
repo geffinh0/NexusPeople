@@ -63,8 +63,12 @@ public class TaskService {
     /** Tarefas (alias t) que a pessoa pode ver: as de que participa ou, com a permissão de gerenciar, todas. */
     static String visible() {
         return Actor.require().can(Permission.TASKS_MANAGE) ? "true"
-                : "(t.assignee_id = ctx_user() or t.created_by = ctx_user() and t.process_id is null or ctx_user() = any(t.participants))";
+                : "(" + RESPONSIBLE + " or t.created_by = ctx_user() and t.process_id is null or ctx_user() = any(t.participants))";
     }
+    /** Aprovação à espera de quem esta pessoa substitui hoje. */
+    static final String COVERED = "coalesce(t.approval and t.decision is null and t.status <> 'CANCELLED' and t.assignee_id = any((select covered_by(ctx_user()))::uuid[]), false)";
+    /** É com esta pessoa: responsável, substituto no período ou quem decidiu no lugar da responsável. */
+    static final String RESPONSIBLE = "(t.assignee_id is not distinct from ctx_user() or t.decided_by is not distinct from ctx_user() or " + COVERED + ")";
     /** A etapa espera uma aprovação anterior do mesmo processo. */
     static final String BLOCKED = "exists (select 1 from task a where a.process_id = t.process_id and a.step < t.step and a.approval and a.decision is distinct from 'APPROVED')";
 
@@ -99,7 +103,10 @@ public class TaskService {
                 .params(params(d, recurrence)).param("approval", d.approval()).param("automatic", Actor.isRoutine()).param("process", text(processId)).param("step", step).query(UUID.class).single();
         event(id, "CREATED", "");
         audit.record("TASK_CREATED", "TASK", id, Map.of("title", clean(d.title())));
-        if (processId == null) notifications.send(Collections.singletonList(d.assigneeId()), false, "Nova tarefa para você: " + clean(d.title()), "/tarefas/" + id, d.employeeId());
+        if (processId == null) {
+            notifications.send(Collections.singletonList(d.assigneeId()), false, "Nova tarefa para você: " + clean(d.title()), "/tarefas/" + id, d.employeeId());
+            tellSubstitute(id);
+        }
         return id;
     }
 
@@ -120,6 +127,7 @@ public class TaskService {
         if (!Objects.equals(before.assigneeId(), d.assigneeId())) {
             event(id, "ASSIGNED", d.assigneeId() == null ? "ninguém" : name(d.assigneeId()));
             notifications.send(Collections.singletonList(d.assigneeId()), false, "Agora é com você: " + clean(d.title()), "/tarefas/" + id, d.employeeId());
+            tellSubstitute(id);
         }
         if (!Objects.equals(before.dueOn(), d.dueOn())) event(id, "DUE", d.dueOn() == null ? "" : d.dueOn().toString());
         event(id, "EDITED", "");
@@ -162,20 +170,22 @@ public class TaskService {
         change(task, status, stop);
     }
 
-    /** Só quem é responsável decide, mesmo que outra pessoa gerencie as tarefas. Para trocar quem decide, reatribua. */
+    /** Só quem é responsável, ou seu substituto no período, decide, mesmo que outra pessoa gerencie as tarefas. Para trocar quem decide, reatribua. */
     public void decide(UUID id, boolean approved, String comment) {
         lockProcess(id);
         var task = load(id, visible());
         if (!task.approval() || task.status().closed()) throw ApiException.conflict("Não há decisão pendente aqui.");
-        if (!Actor.require().userId().equals(task.assigneeId())) throw ApiException.forbidden("Só a pessoa responsável pode decidir.");
+        boolean own = Actor.require().userId().equals(task.assigneeId());
+        if (!own && !db.sql("select " + COVERED + " from task t where t.id = :id").param("id", id).query(Boolean.class).single()) throw ApiException.forbidden("Só a pessoa responsável pode decidir.");
         if (!Actor.require().can(Permission.APPROVALS_DECIDE)) throw ApiException.forbidden("O seu perfil não decide aprovações. Peça a quem gerencia as tarefas para passar esta a outra pessoa.");
         if (!approved && (comment == null || comment.isBlank())) throw ApiException.invalid("Explique por que está recusando.");
         if (approved && db.sql("select " + SELF_APPROVAL + " from task t where t.id = :id").param("id", id).query(Boolean.class).single())
             throw ApiException.conflict("O pedido é seu ou veio de uma automação sua, então outra pessoa precisa aprovar. Passe esta aprovação para alguém.");
         assertNotBlocked(id);
-        db.sql("update task set decision = :decision where id = :id").param("decision", approved ? "APPROVED" : "REJECTED").param("id", id).update();
-        event(id, approved ? "APPROVED" : "REJECTED", comment == null ? "" : comment.trim());
-        audit.record(approved ? "APPROVAL_GRANTED" : "APPROVAL_REJECTED", "TASK", id, Map.of("title", task.title()));
+        db.sql("update task set decision = :decision, decided_by = ctx_user() where id = :id").param("decision", approved ? "APPROVED" : "REJECTED").param("id", id).update();
+        event(id, approved ? "APPROVED" : "REJECTED", (own ? "" : "No lugar de " + name(task.assigneeId()) + ". ") + (comment == null ? "" : comment.trim()));
+        audit.record(approved ? "APPROVAL_GRANTED" : "APPROVAL_REJECTED", "TASK", id,
+                own ? Map.of("title", task.title()) : Map.of("title", task.title(), "insteadOf", name(task.assigneeId())));
         // Uma recusa já é avisada a todos no encerramento do processo.
         if (task.processId() == null) notifications.send(task.involved(), false, (approved ? "Aprovado: " : "Recusado: ") + task.title(), "/tarefas/" + id, task.employeeId());
         else if (approved) notifications.send(task.involved(), false, "Aprovado: " + task.title(), "/processos/" + task.processId(), task.employeeId());
@@ -239,6 +249,19 @@ public class TaskService {
         } else if (status.closed()) announceNext(task.processId());
     }
 
+    /** Quem substitui a pessoa responsável também fica sabendo da aprovação que já pode ser decidida, uma vez. */
+    void tellSubstitute(UUID taskId) {
+        db.sql("select s.substitute_id, t.title, t.employee_id, t.assignee_id from task t join approval_substitute s on s.user_id = t.assignee_id and brazil_today() between s.starts_on and s.ends_on"
+                + " where t.id = :id and t.approval and t.decision is null and s.substitute_id is distinct from ctx_user() and not " + BLOCKED).param("id", taskId).query(rs -> {
+            notifications.sendOnce(rs.getObject("substitute_id", UUID.class), "cover:" + taskId + ":" + rs.getString("assignee_id"),
+                    "No lugar de " + name(rs.getObject("assignee_id", UUID.class)) + ": " + rs.getString("title"), "/tarefas/" + taskId, rs.getObject("employee_id", UUID.class));
+        });
+    }
+
+    private void tellSubstitutes(UUID processId) {
+        db.sql("select t.id from task t where t.process_id = :id and t.approval and t.status not in ('DONE', 'CANCELLED')").param("id", processId).query(UUID.class).list().forEach(this::tellSubstitute);
+    }
+
     /** Avisa quem cuida da próxima etapa liberada, uma vez por etapa. */
     void announceNext(UUID processId) {
         var process = process(processId);
@@ -248,6 +271,7 @@ public class TaskService {
                     if (user != null && !user.equals(Actor.require().userId())) notifications.sendOnce(user, "step:" + rs.getString("id"),
                             "Próxima etapa de " + process.name() + ": " + rs.getString("title"), "/tarefas/" + rs.getString("id"), process.employeeId());
                 });
+        tellSubstitutes(processId);
     }
 
     /** Um aviso por pessoa com as etapas que ela já pode fazer. */
@@ -259,6 +283,7 @@ public class TaskService {
             notifications.sendOnce(rs.getObject("assignee_id", UUID.class), key, process.name() + ": " + (steps == 1 ? "a etapa " + rs.getString("first") + " é sua"
                     : steps + " etapas são suas, a começar por " + rs.getString("first")), "/processos/" + processId, process.employeeId());
         });
+        tellSubstitutes(processId);
     }
 
     /** A próxima ocorrência nasce quando esta termina e nunca nasce atrasada. */

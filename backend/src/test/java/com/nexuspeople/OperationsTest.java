@@ -128,6 +128,45 @@ class OperationsTest extends IntegrationTest {
     }
 
     @Test
+    void substitutoDecideNoPeriodoMasNuncaOProprioPedido() {
+        var c = newCompany();
+        var approver = member(c, "Gestor");
+        var cover = member(c, "Gestor");
+        var analyst = member(c, "Analista");
+        var today = TODAY.toString();
+        var before = task(c, "Aprovar compra", me(approver), Map.of("approval", true));
+        cover.call("GET", "/api/tasks/" + before, null).expect(404);
+
+        var period = Map.of("substituteId", me(cover), "startsOn", today, "endsOn", TODAY.plusDays(10).toString());
+        cover.put("/api/substitutes/" + me(approver), period).expect(403); // ninguém se indica no lugar de outra pessoa
+        approver.put("/api/substitutes/" + me(approver), Map.of("substituteId", me(analyst), "startsOn", today, "endsOn", today)).expect(422);
+        approver.put("/api/substitutes/" + me(approver), Map.of("substituteId", me(approver), "startsOn", today, "endsOn", today)).expect(422);
+        approver.put("/api/substitutes/" + me(approver), period).expect(204);
+        assertThat(notices(cover)).contains("Você decide as aprovações de");
+        assertThat(cover.get("/api/tasks/summary").get("approvals").asInt()).isEqualTo(1);
+        assertThat(cover.get("/api/tasks").toString()).contains("Aprovar compra");
+        assertThat(detail(cover, before).get("covering").asBoolean()).isTrue();
+        cover.post("/api/tasks/" + before + "/decision", Map.of("approved", true)).expect(204);
+        assertThat(detail(cover, before).get("events").toString()).contains("No lugar de ");
+        assertThat(c.get("/api/audit").toString()).contains("insteadOf", "SUBSTITUTE_SET");
+
+        var own = id(cover.post("/api/tasks", Map.of("title", "Pedido do substituto", "assigneeId", me(approver), "approval", true)).expect(201).body());
+        cover.post("/api/tasks/" + own + "/decision", Map.of("approved", true)).expect(409);
+        var next = task(c, "Aprovar viagem", me(approver), Map.of("approval", true));
+        assertThat(notices(cover)).contains("No lugar de ", "Aprovar viagem");
+        var plain = task(c, "Conferir sala", me(approver), Map.of());
+        cover.call("GET", "/api/tasks/" + plain, null).expect(404); // só aprovações
+        approver.call("DELETE", "/api/substitutes/" + me(approver), null).expect(204);
+        cover.post("/api/tasks/" + next + "/decision", Map.of("approved", true)).expect(404);
+        assertThat(detail(cover, before).get("task").get("decision").asString()).as("o que decidiu continua à vista").isEqualTo("APPROVED");
+        // Período futuro ainda não vale; quem gerencia pode indicar por quem faltou.
+        c.put("/api/substitutes/" + me(approver), Map.of("substituteId", me(cover), "startsOn", TODAY.plusDays(1).toString(), "endsOn", TODAY.plusDays(2).toString())).expect(204);
+        cover.call("GET", "/api/tasks/" + next, null).expect(404);
+        assertThat(cover.get("/api/substitutes")).hasSize(1);
+        assertThat(newCompany().get("/api/substitutes")).isEmpty();
+    }
+
+    @Test
     void aprovacaoNaoSePulaECampoRestritoSoApareceParaQuemDecide() {
         var c = newCompany();
         var approver = member(c, "Gestor");

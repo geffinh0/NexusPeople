@@ -24,6 +24,8 @@ Escopo e fases: `docs/documento-mestre.md`. Desenvolver uma fase por vez. Comand
 - Quem pede não abre as etapas: conversa e decisão chegam a essa pessoa pelo processo (`process_comment`, `decisions`).
 - Salário de um mês passado é o da competência (`import_run.reference_month`), nunca o de hoje. Custo só por departamento, protegido por `AnalyticsController.sum`.
 - E-mail sai por `Mailer`, fora de transação, sem nome nem dado de colaborador.
+- Nova senha só por `PasswordResetService`: link de uso único que nunca aparece para quem administra se a pessoa participa de outra empresa. Dentro de uma empresa, ninguém enxerga o próprio vínculo com outra.
+- Aprovação com substituto: use `TaskService.RESPONSIBLE`/`COVERED`, nunca `assignee_id = ctx_user()` sozinho.
 - Login externo só por `IdentityService`, nunca por e-mail igual. Regras em `docs/login-microsoft-365.md`.
 - `api.ts` envia `Idempotency-Key`; `TenantTransactionManager` recusa a repetição. Não contorne com reenvio automático.
 - Migração já publicada não se edita; crie `V2__...`.
