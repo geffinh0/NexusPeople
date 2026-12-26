@@ -2,12 +2,13 @@ import { useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { Link } from 'react-router'
 import { api, saveFile, useApi, useCan, useSave } from '../api'
-import { formatDate, plural, today } from '../format'
-import { Button, Dialog, Empty, ErrorNote, Field, Input, Loaded, PageHead, Select, Status } from '../ui'
+import { formatDate, formatDateTime, plural, today } from '../format'
+import { Button, Dialog, Empty, ErrorNote, Field, Input, Loaded, PageHead, Select, Status, toast } from '../ui'
 import { PersonPicker } from './People'
 
 interface Request { id: string; kind: string; employeeId: string | null; employee: string | null; requester: string; description: string; receivedOn: string; dueOn: string; status: 'OPEN' | 'DONE' | 'REFUSED'; answer: string; author: string | null }
-interface Expired { id: string; name: string; endedOn: string; expiresOn: string }
+interface Expired { id: string; name: string; endedOn: string; expiresOn: string; waiting: boolean }
+interface Erasure { id: string; kind: 'PEOPLE' | 'CANDIDATES'; count: number; names: string[]; status: 'OPEN' | 'DONE' | 'REFUSED'; note: string; requester: string | null; requestedAt: string; decider: string | null; decidedAt: string | null; own: boolean }
 
 const KIND: Record<string, string> = {
   CONFIRMATION: 'Confirmar se há dados', ACCESS: 'Acessar os dados', CORRECTION: 'Corrigir dados', DELETION: 'Eliminar dados', PORTABILITY: 'Levar os dados (portabilidade)',
@@ -19,13 +20,13 @@ export function Privacy() {
   const [editing, setEditing] = useState<Request | 'new'>()
   const [exporting, setExporting] = useState(false)
   const [candidate, setCandidate] = useState(false)
-  const can = useCan()
+  const can = useCan(), manages = can('PRIVACY_MANAGE')
   return (
     <>
       <PageHead title="Privacidade" lead="Pedidos de titulares pela LGPD e dados que já passaram do prazo de guarda.">
-        {can('PEOPLE_SENSITIVE') && can('PEOPLE_VIEW') && <Button onClick={() => setExporting(true)}>Baixar dados de uma pessoa</Button>}
-        <Button onClick={() => setCandidate(true)}>Baixar dados de um candidato</Button>
-        <Button kind="primary" onClick={() => setEditing('new')}>Registrar pedido</Button>
+        {manages && can('PEOPLE_SENSITIVE') && can('PEOPLE_VIEW') && <Button onClick={() => setExporting(true)}>Baixar dados de uma pessoa</Button>}
+        {manages && <><Button onClick={() => setCandidate(true)}>Baixar dados de um candidato</Button>
+        <Button kind="primary" onClick={() => setEditing('new')}>Registrar pedido</Button></>}
       </PageHead>
       <section className="stage">
         <h2>Pedidos</h2>
@@ -40,6 +41,7 @@ export function Privacy() {
           )}
         </Loaded>
       </section>
+      <Erasures />
       <RetentionLists />
       {editing && <RequestForm request={editing === 'new' ? undefined : editing} onClose={() => setEditing(undefined)} />}
       {exporting && <ExportDialog onClose={() => setExporting(false)} />}
@@ -50,6 +52,7 @@ export function Privacy() {
 
 function RequestForm({ request: r, onClose }: { request?: Request; onClose: () => void }) {
   const [person, setPerson] = useState(r?.employeeId ? { id: r.employeeId, name: r.employee! } : undefined)
+  const can = useCan()
   const [outside, setOutside] = useState(!!r && !r.employeeId)
   const form = useForm({ defaultValues: { kind: r?.kind ?? 'ACCESS', requester: r?.requester ?? '', description: r?.description ?? '', receivedOn: r?.receivedOn ?? today(), status: r?.status ?? 'OPEN', answer: r?.answer ?? '' } })
   const save = useSave((v: { kind: string; requester: string; description: string; receivedOn: string; status: string; answer: string }) =>
@@ -64,8 +67,9 @@ function RequestForm({ request: r, onClose }: { request?: Request; onClose: () =
         <Field label="Detalhes">{(ids) => <textarea rows={3} maxLength={5000} {...form.register('description')} {...ids} />}</Field>
         <Select label="Situação" options={Object.entries(STATE)} value={form.watch('status')} {...form.register('status')} />
         {form.watch('status') !== 'OPEN' && <Field label="O que foi respondido">{(ids) => <textarea rows={3} required maxLength={5000} {...form.register('answer')} {...ids} />}</Field>}
+        {r?.author && <p className="muted">Registrado por {r.author}.</p>}
         <ErrorNote error={save.error} />
-        <div className="form-actions"><Button type="submit" kind="primary" busy={save.isPending} disabled={!outside && !person}>Salvar</Button><Button kind="quiet" onClick={onClose}>Cancelar</Button></div>
+        <div className="form-actions">{can('PRIVACY_MANAGE') && <Button type="submit" kind="primary" busy={save.isPending} disabled={!outside && !person}>Salvar</Button>}<Button kind="quiet" onClick={onClose}>Cancelar</Button></div>
       </form>
     </Dialog>
   )
@@ -142,21 +146,62 @@ function RetentionLists() {
 
 function ExpiredList({ title, list, total, path, verb, done, note, warn, link }: { title: string; list: Expired[]; total: number; path: string; verb: string; done: string; note: string; warn: (n: number) => string; link?: boolean }) {
   const [picked, setPicked] = useState<string[]>([])
-  const chosen = picked.filter((id) => list.some((x) => x.id === id))
-  const save = useSave((ids: string[]) => api('POST', path, { ids }), done, () => setPicked([]))
+  const can = useCan()('PRIVACY_MANAGE'), free = list.filter((x) => !x.waiting)
+  const chosen = picked.filter((id) => free.some((x) => x.id === id))
+  const save = useSave((ids: string[]) => api<{ waiting: boolean }>('POST', path, { ids }), undefined, (r) => { setPicked([]); toast(r.waiting ? 'Pedido registrado. Falta outra pessoa confirmar.' : done) })
   return (
     <section className="stage">
       <h2>{title}</h2>
       {total === 0 ? <p className="calm">Ninguém no momento.</p> : <>
         <p className="muted">{note}{total > list.length && ` Mostrando ${list.length} de ${total}.`}</p>
         <div className="table-wrap"><table>
-          <thead><tr><th><label className="toggle"><input type="checkbox" checked={chosen.length === list.length} onChange={(e) => setPicked(e.target.checked ? list.map((x) => x.id) : [])} />Nome</label></th><th>Saída</th><th>Prazo terminou</th></tr></thead>
-          <tbody>{list.map((x) => <tr key={x.id}><td><label className="toggle"><input type="checkbox" checked={chosen.includes(x.id)} onChange={(e) => setPicked(e.target.checked ? [...chosen, x.id] : chosen.filter((id) => id !== x.id))} />{x.name}</label>{link && <small><Link to={'/pessoas/' + x.id}>Abrir cadastro</Link></small>}</td>
-            <td>{formatDate(x.endedOn)}</td><td>{formatDate(x.expiresOn)}</td></tr>)}</tbody>
+          <thead><tr><th><label className="toggle"><input type="checkbox" disabled={!can || free.length === 0} checked={free.length > 0 && chosen.length === free.length} onChange={(e) => setPicked(e.target.checked ? free.map((x) => x.id) : [])} />Nome</label></th><th>Saída</th><th>Prazo terminou</th></tr></thead>
+          <tbody>{list.map((x) => <tr key={x.id}><td><label className="toggle"><input type="checkbox" disabled={!can || x.waiting} checked={chosen.includes(x.id)} onChange={(e) => setPicked(e.target.checked ? [...chosen, x.id] : chosen.filter((id) => id !== x.id))} />{x.name}</label>{link && <small><Link to={'/pessoas/' + x.id}>Abrir cadastro</Link></small>}</td>
+            <td>{formatDate(x.endedOn)}</td><td>{formatDate(x.expiresOn)}{x.waiting && <small>Aguardando confirmação</small>}</td></tr>)}</tbody>
         </table></div>
         <ErrorNote error={save.error} />
-        <p><Button kind="danger" disabled={chosen.length === 0} busy={save.isPending} onClick={() => confirm(warn(chosen.length)) && save.mutate(chosen)}>{verb} {chosen.length > 0 && chosen.length}</Button></p>
+        {can && <p><Button kind="danger" disabled={chosen.length === 0} busy={save.isPending} onClick={() => confirm(warn(chosen.length)) && save.mutate(chosen)}>{verb} {chosen.length > 0 && chosen.length}</Button></p>}
       </>}
+    </section>
+  )
+}
+
+/** Pedidos de eliminação: quem pede não confirma. */
+function Erasures() {
+  const can = useCan()
+  const [refusing, setRefusing] = useState<Erasure>()
+  const [note, setNote] = useState('')
+  const decide = useSave(({ id, ...body }: { id: string; approved: boolean; note?: string }) => api('POST', '/privacy/erasures/' + id, body), 'Decisão registrada.', () => { setRefusing(undefined); setNote('') })
+  const query = useApi<Erasure[]>('/privacy/erasures')
+  if (!query.data?.length) return null
+  const what = (q: Erasure) => q.kind === 'PEOPLE' ? plural(q.count, 'cadastro para anonimizar', 'cadastros para anonimizar') : plural(q.count, 'candidato para excluir', 'candidatos para excluir')
+  const open = query.data.filter((q) => q.status === 'OPEN'), past = query.data.filter((q) => q.status !== 'OPEN')
+  return (
+    <section className="stage">
+      <h2>Eliminações</h2>
+      {open.map((q) => (
+        <article key={q.id} className="panel">
+          <p><b>{what(q)}</b>, a pedido de {q.requester ?? 'alguém que saiu'} em {formatDateTime(q.requestedAt)}</p>
+          <p className="prose">{q.names.join(', ')}</p>
+          {q.own && <p className="note">O pedido é seu: outra pessoa precisa confirmar.</p>}
+          <div className="actions">
+            {!q.own && can('PRIVACY_ERASE') && <Button kind="danger" busy={decide.isPending} onClick={() => confirm(`Confirmar: ${what(q)}? Não dá para desfazer.`) && decide.mutate({ id: q.id, approved: true })}>Confirmar eliminação</Button>}
+            {q.own ? <Button kind="quiet" busy={decide.isPending} onClick={() => decide.mutate({ id: q.id, approved: false })}>Desistir</Button> : can('PRIVACY_ERASE') && <Button kind="quiet" onClick={() => setRefusing(q)}>Recusar</Button>}
+          </div>
+        </article>
+      ))}
+      {!refusing && <ErrorNote error={decide.error} />}
+      {past.length > 0 && <details><summary>{plural(past.length, 'eliminação anterior', 'eliminações anteriores')}</summary>
+        <ul className="history">{past.map((q) => <li key={q.id}><p>{what(q)}: {q.status === 'DONE' ? 'confirmada' : 'não confirmada'} por {q.decider ?? 'alguém que saiu'}. Pedido de {q.requester ?? 'alguém que saiu'}.</p>{q.note && <p className="prose">{q.note}</p>}<small>{formatDateTime(q.decidedAt!)}</small></li>)}</ul></details>}
+      {refusing && (
+        <Dialog title="Recusar eliminação" onClose={() => setRefusing(undefined)}>
+          <form onSubmit={(e) => { e.preventDefault(); decide.mutate({ id: refusing.id, approved: false, note }) }}>
+            <Field label="Motivo">{(ids) => <textarea rows={3} required maxLength={1000} value={note} onChange={(e) => setNote(e.target.value)} {...ids} />}</Field>
+            <ErrorNote error={decide.error} />
+            <div className="form-actions"><Button type="submit" kind="danger" busy={decide.isPending}>Recusar</Button><Button kind="quiet" onClick={() => setRefusing(undefined)}>Cancelar</Button></div>
+          </form>
+        </Dialog>
+      )}
     </section>
   )
 }

@@ -26,7 +26,9 @@ public enum Permission {
     USERS_VIEW("Administração", "Consultar usuários e perfis"),
     USERS_MANAGE("Administração", "Convidar usuários e alterar acessos"),
     ROLES_MANAGE("Administração", "Criar e editar perfis de acesso"),
-    PRIVACY_MANAGE("Administração", "Cuidar da privacidade: pedidos de titulares e fim do prazo de guarda"),
+    PRIVACY_VIEW("Administração", "Acompanhar a privacidade: pedidos de titulares e prazos de guarda, sem alterar"),
+    PRIVACY_MANAGE("Administração", "Cuidar da privacidade: responder a titulares, baixar dados e pedir eliminação"),
+    PRIVACY_ERASE("Administração", "Confirmar a eliminação de dados pedida por outra pessoa"),
     COMPANY_MANAGE("Administração", "Editar dados da empresa"),
     AUDIT_VIEW("Administração", "Consultar a auditoria de toda a empresa");
 

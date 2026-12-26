@@ -79,7 +79,7 @@ export function App() {
               <Route path="perfis" element={<Need permission="USERS_VIEW"><Roles /></Need>} />
               <Route path="estrutura" element={<Need permission="ORG_MANAGE"><Structure /></Need>} />
               <Route path="empresa" element={<Need permission="COMPANY_MANAGE"><Company /></Need>} />
-              <Route path="privacidade" element={<Need permission="PRIVACY_MANAGE">{s.scoped ? <Empty title="Só quem vê a empresa toda cuida da privacidade" /> : <Privacy />}</Need>} />
+              <Route path="privacidade" element={<Need permission="PRIVACY_VIEW">{s.scoped ? <Empty title="Só quem vê a empresa toda cuida da privacidade" /> : <Privacy />}</Need>} />
               <Route path="auditoria" element={<Need permission="AUDIT_VIEW"><AuditLog path="/audit" /></Need>} />
             </Route>
             {s.user.platformAdmin && <Route path="plataforma" element={<Tabs />}>

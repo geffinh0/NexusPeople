@@ -237,7 +237,7 @@ function StructureForm({ kind, item, onClose }: { kind: StructureKind; item: Str
   )
 }
 
-interface Settings { calculateDeadlines: boolean; trialFirstDays: number; trialTotalDays: number; blockSelfApproval: boolean; retentionEmployeeYears: number; retentionCandidateMonths: number }
+interface Settings { calculateDeadlines: boolean; trialFirstDays: number; trialTotalDays: number; blockSelfApproval: boolean; retentionEmployeeYears: number; retentionCandidateMonths: number; confirmErasure: boolean }
 
 function RulesForm({ settings }: { settings: Settings }) {
   const form = useForm({ defaultValues: settings })
@@ -254,6 +254,7 @@ function RulesForm({ settings }: { settings: Settings }) {
       <label className="toggle"><input type="checkbox" {...form.register('blockSelfApproval')} />Quem faz um pedido não pode aprová-lo</label>
       <div className="grid"><Input label="Guardar dados de desligados, em anos" type="number" min={1} max={100} required {...form.register('retentionEmployeeYears', number)} />
         <Input label="Guardar dados de candidatos, em meses" type="number" min={1} max={120} required {...form.register('retentionCandidateMonths', number)} /></div>
+      <label className="toggle"><input type="checkbox" {...form.register('confirmErasure')} />Eliminar dados só com a confirmação de uma segunda pessoa</label>
       <p className="field-hint">Nada é apagado sozinho: depois do prazo, os nomes aparecem em Privacidade para alguém confirmar.</p>
       <ErrorNote error={save.error} />
       <Button type="submit" kind="primary" busy={save.isPending}>Salvar regras</Button>
@@ -332,7 +333,7 @@ const ACTIONS: Record<string, string> = {
   VIEW_SAVED: 'Salvou painel ou relatório', VIEW_DELETED: 'Excluiu painel ou relatório', REPORT_EXPORTED: 'Exportou relatório', REPORT_PRINTED: 'Imprimiu relatório', MONTH_CLOSED: 'Fechou o mês',
   IMPORT_DONE: 'Importou planilha', IMPORT_DISCARDED: 'Descartou importação',
   PERSON_CREATED: 'Cadastrou colaborador', PERSON_CHANGED: 'Atualizou colaborador', PERSON_MERGED: 'Juntou cadastros repetidos', SENSITIVE_VIEWED: 'Consultou dados sensíveis', CONFLICT_RESOLVED: 'Resolveu divergência',
-  PERSON_EXPORTED: 'Baixou os dados de uma pessoa', PERSON_ANONYMIZED: 'Anonimizou cadastro', PRIVACY_REQUEST_SAVED: 'Salvou pedido de titular',
+  PERSON_EXPORTED: 'Baixou os dados de uma pessoa', PERSON_ANONYMIZED: 'Anonimizou cadastro', PRIVACY_REQUEST_SAVED: 'Salvou pedido de titular', ERASURE_REQUESTED: 'Pediu eliminação de dados', ERASURE_CONFIRMED: 'Confirmou eliminação de dados', ERASURE_REFUSED: 'Recusou eliminação de dados',
   DOCUMENT_ADDED: 'Anexou documento', DOCUMENT_VERSION_ADDED: 'Enviou nova versão de documento', DOCUMENT_CHANGED: 'Alterou documento', DOCUMENT_DOWNLOADED: 'Baixou documento', DOCUMENT_DELETED: 'Excluiu documento', DOCUMENT_CATEGORY_SAVED: 'Salvou categoria de documento',
   VACANCY_SAVED: 'Salvou vaga', CANDIDATE_ADDED: 'Adicionou candidato', CANDIDATE_CHANGED: 'Alterou candidato', CANDIDATE_HIRED: 'Contratou candidato', CANDIDATE_DELETED: 'Excluiu candidato', HIRE_UNDONE: 'Desfez contratação', CANDIDATE_EXPORTED: 'Baixou os dados de um candidato',
   SETTINGS_CHANGED: 'Alterou regras da empresa', HOLIDAY_ADDED: 'Adicionou feriado', HOLIDAY_REMOVED: 'Removeu feriado', LOGIN_LINKED: 'Ligou conta externa', LOGIN_UNLINKED: 'Desligou conta externa',
@@ -342,7 +343,7 @@ const MEMBER_STATUS = { ACTIVE: 'Ativo', INVITED: 'Convite enviado', DISABLED: '
 const CODES: Record<string, string> = { OPEN: 'Em aberto', PAUSED: 'Pausada', FILLED: 'Preenchida', CANCELLED: 'Cancelada', DONE: 'Atendido', REFUSED: 'Negado', MICROSOFT: 'Microsoft 365', ...METHOD, ...MEMBER_STATUS, ...Object.fromEntries(FIELDS.map((f) => [f.field, f.label])) }
 const DETAILS: Record<string, string> = {
   category: 'categoria', retentionYears: 'guarda', version: 'versão', restricted: 'restrita', required: 'obrigatória', vacancy: 'vaga', day: 'dia', calculateDeadlines: 'calcular prazos', trialFirstDays: '1º período de experiência', trialTotalDays: 'experiência total',
-  blockSelfApproval: 'impedir aprovação própria', retentionEmployeeYears: 'anos de guarda de desligados', retentionCandidateMonths: 'meses de guarda de candidatos',
+  blockSelfApproval: 'impedir aprovação própria', retentionEmployeeYears: 'anos de guarda de desligados', retentionCandidateMonths: 'meses de guarda de candidatos', confirmErasure: 'segunda pessoa na eliminação', count: 'quantidade', insteadOf: 'no lugar de', substitute: 'substituto', granted: 'liberado',
   name: 'nome', email: 'e-mail', role: 'perfil', status: 'situação', previousStatus: 'situação anterior', departments: 'departamentos', units: 'unidades', permissions: 'permissões',
   user: 'usuário', previousRole: 'perfil anterior', reach: 'acesso a', previousReach: 'acesso anterior a', filters: 'filtros', merged: 'cadastro reunido', month: 'mês',
   before: 'antes', after: 'depois', active: 'em uso', method: 'forma', field: 'campo', fields: 'campos', source: 'fonte', externalId: 'matrícula', shared: 'compartilhado', title: 'título', host: 'servidor', schedule: 'agendamento', columns: 'colunas', consulted: 'consultou', rows: 'linhas', format: 'formato', file: 'arquivo', CREATE: 'novos', UPDATE: 'atualizados', UNCHANGED: 'sem mudança', PENDING: 'pendentes', SKIPPED: 'ignorados', FAILED: 'com erro',

@@ -5,6 +5,7 @@ import com.nexuspeople.access.Permission;
 import com.nexuspeople.datahub.EmployeeField;
 import com.nexuspeople.datahub.EmployeeHub;
 import com.nexuspeople.datahub.PeopleFilter;
+import com.nexuspeople.operations.Notifications;
 import com.nexuspeople.shared.ApiException;
 import com.nexuspeople.shared.Audit;
 import jakarta.validation.Valid;
@@ -35,8 +36,14 @@ public class PrivacyController {
     enum Kind { CONFIRMATION, ACCESS, CORRECTION, DELETION, PORTABILITY, SHARING, OBJECTION }
     enum Status { OPEN, DONE, REFUSED }
 
-    /** @param expiresOn quando terminou o prazo de guarda */
-    record Expired(UUID id, String name, LocalDate endedOn, LocalDate expiresOn) {}
+    /** @param waiting já está em um pedido de eliminação à espera de confirmação */
+    record Expired(UUID id, String name, LocalDate endedOn, LocalDate expiresOn, boolean waiting) {}
+    enum Subject { PEOPLE, CANDIDATES }
+    /** @param names só enquanto o pedido espera: depois, não há mais nome a mostrar */
+    record Erasure(UUID id, Subject kind, int count, List<String> names, Status status, String note, String requester, java.time.OffsetDateTime requestedAt, String decider, java.time.OffsetDateTime decidedAt, boolean own) {}
+    record Decision(boolean approved, @Size(max = 1000) String note) {}
+    /** @param waiting falta outra pessoa confirmar */
+    record Asked(boolean waiting) {}
     record Retention(List<Expired> people, long totalPeople, List<Expired> candidates, long totalCandidates) {}
     record Request(UUID id, Kind kind, UUID employeeId, String employee, String requester, String description, LocalDate receivedOn, LocalDate dueOn, Status status, String answer, String author) {}
     record RequestInput(@NotNull(message = "Escolha o tipo de pedido.") Kind kind, UUID employeeId, @Size(max = 200) String requester, @Size(max = 5000) String description, LocalDate receivedOn,
@@ -47,11 +54,13 @@ public class PrivacyController {
     private final JdbcClient db;
     private final EmployeeHub hub;
     private final Audit audit;
+    private final Notifications notifications;
 
-    PrivacyController(JdbcClient db, EmployeeHub hub, Audit audit) {
+    PrivacyController(JdbcClient db, EmployeeHub hub, Audit audit, Notifications notifications) {
         this.db = db;
         this.hub = hub;
         this.audit = audit;
+        this.notifications = notifications;
     }
 
     /** Pedidos e prazos valem para a empresa toda, então o acesso restrito a departamentos ou unidades não serve. */
@@ -63,7 +72,7 @@ public class PrivacyController {
     ////////////////////////////////////////////////////////////// pedidos dos titulares
 
     @GetMapping("/requests")
-    @PreAuthorize("hasAuthority('PRIVACY_MANAGE')")
+    @PreAuthorize("hasAuthority('PRIVACY_VIEW')")
     @Transactional(readOnly = true)
     public List<Request> requests() {
         assertWholeCompany();
@@ -180,17 +189,19 @@ public class PrivacyController {
     ////////////////////////////////////////////////////////////// fim do prazo de guarda
 
     @GetMapping("/retention")
-    @PreAuthorize("hasAuthority('PRIVACY_MANAGE')")
+    @PreAuthorize("hasAuthority('PRIVACY_VIEW')")
     @Transactional(readOnly = true)
     public Retention retention() {
         assertWholeCompany();
         return new Retention(
-                db.sql("select e.id, e.full_name as name, r.ended_on, r.expires_on from employee_retention r join employee e on e.id = r.employee_id where r.expires_on <= brazil_today() order by r.expires_on, e.id limit 200")
+                db.sql("select e.id, e.full_name as name, r.ended_on, r.expires_on, " + WAITING.formatted("e.id") + " from employee_retention r join employee e on e.id = r.employee_id where r.expires_on <= brazil_today() order by r.expires_on, e.id limit 200")
                         .query(Expired.class).list(),
                 db.sql("select count(*) from employee_retention where expires_on <= brazil_today()").query(Long.class).single(),
-                db.sql(CANDIDATES + " order by 4, 1 limit 200").query(Expired.class).list(),
+                db.sql("select x.*, " + WAITING.formatted("x.id") + " from (" + CANDIDATES + ") x order by 4, 1 limit 200").query(Expired.class).list(),
                 db.sql("select count(*) from (" + CANDIDATES + ") x").query(Long.class).single());
     }
+
+    private static final String WAITING = "exists (select 1 from erasure_request q where q.status = 'OPEN' and %s = any(q.subjects)) as waiting";
 
     /** Quem não foi contratado: conta do fim da participação, ou do fechamento da vaga para quem ficou no meio do caminho. */
     private static final String CANDIDATES = """
@@ -202,32 +213,86 @@ public class PrivacyController {
               where c.employee_id is null) x
             where x.expires_on <= brazil_today()""";
 
-    /** Não tem volta. Só vale para quem está na lista de prazo encerrado; o banco confere de novo. */
     @PostMapping("/people/anonymize")
     @PreAuthorize("hasAuthority('PRIVACY_MANAGE')")
-    @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void anonymize(@Valid @RequestBody Ids body) {
-        assertWholeCompany();
-        var ids = body.ids().stream().distinct().sorted().toList();
-        if (db.sql("select count(*) from employee_retention where employee_id = any(:ids) and expires_on <= brazil_today()").param("ids", ids.toArray(UUID[]::new)).query(Long.class).single() != ids.size())
-            throw ApiException.conflict("Alguém desta lista ainda está no prazo de guarda. Atualize a página e confira.");
-        if (db.sql("select exists (select 1 from privacy_request where employee_id = any(:ids) and status = 'OPEN')").param("ids", ids.toArray(UUID[]::new)).query(Boolean.class).single())
-            throw ApiException.conflict("Há um pedido de titular em aberto de alguém desta lista. Responda ao pedido antes: depois não haverá mais o que entregar.");
-        hub.anonymize(ids);
-        for (var id : ids) audit.record("PERSON_ANONYMIZED", "PERSON", id, Map.of());
-    }
+    public Asked anonymize(@Valid @RequestBody Ids body) { return ask(Subject.PEOPLE, body); }
 
     @PostMapping("/candidates/delete")
     @PreAuthorize("hasAuthority('PRIVACY_MANAGE')")
-    @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void deleteCandidates(@Valid @RequestBody Ids body) {
+    public Asked deleteCandidates(@Valid @RequestBody Ids body) { return ask(Subject.CANDIDATES, body); }
+
+    /** Eliminar não tem volta: por padrão, o pedido de uma pessoa só acontece quando outra confirma. */
+    private Asked ask(Subject kind, Ids body) {
         assertWholeCompany();
-        var ids = body.ids().stream().distinct().toList();
-        if (db.sql("select count(*) from (" + CANDIDATES + ") x where id = any(:ids)").param("ids", ids.toArray(UUID[]::new)).query(Long.class).single() != ids.size())
+        var ids = body.ids().stream().distinct().sorted().toArray(UUID[]::new);
+        assertErasable(kind, ids);
+        if (!db.sql("select confirm_erasure from company_setting for update").query(Boolean.class).single()) {
+            erase(kind, ids);
+            return new Asked(false);
+        }
+        if (db.sql("select exists (select 1 from erasure_request where status = 'OPEN' and subjects && :ids)").param("ids", ids).query(Boolean.class).single())
+            throw ApiException.conflict("Alguém desta lista já espera confirmação. Atualize a página.");
+        var others = db.sql("select m.user_id from membership m join role r on r.id = m.role_id where m.status = 'ACTIVE' and m.user_id <> ctx_user() and 'PRIVACY_ERASE' = any(r.permissions)"
+                + " and m.department_ids = '{}' and m.unit_ids = '{}'").query(UUID.class).list();
+        if (others.isEmpty()) throw ApiException.conflict("Ninguém mais pode confirmar a eliminação. Dê o perfil Encarregado de dados a outra pessoa ou desligue essa exigência em Administração → Empresa.");
+        UUID id = db.sql("insert into erasure_request (tenant_id, kind, subjects, requested_by) values (ctx_tenant(), :kind, :ids, ctx_user()) returning id")
+                .param("kind", kind.name()).param("ids", ids).query(UUID.class).single();
+        notifications.send(others, false, Actor.require().name() + " pediu a eliminação de " + ids.length + (ids.length == 1 ? " cadastro" : " cadastros") + ": falta outra pessoa confirmar", "/administracao/privacidade");
+        audit.record("ERASURE_REQUESTED", "ERASURE", id, Map.of("kind", kind, "count", ids.length));
+        return new Asked(true);
+    }
+
+    @GetMapping("/erasures")
+    @PreAuthorize("hasAuthority('PRIVACY_VIEW')")
+    @Transactional(readOnly = true)
+    public List<Erasure> erasures() {
+        assertWholeCompany();
+        return db.sql("""
+                select q.*, a.display_name as requester, b.display_name as decider, q.requested_by = ctx_user() as own,
+                       case when q.status = 'OPEN' then array(select full_name from employee where id = any(q.subjects) union all select name from candidate where id = any(q.subjects) order by 1) else '{}' end as names
+                from erasure_request q left join membership a on a.user_id = q.requested_by left join membership b on b.user_id = q.decided_by
+                order by q.status <> 'OPEN', q.requested_at desc limit 50""").query((rs, i) -> new Erasure(rs.getObject("id", UUID.class), Subject.valueOf(rs.getString("kind")),
+                ((Object[]) rs.getArray("subjects").getArray()).length, List.of((String[]) rs.getArray("names").getArray()), Status.valueOf(rs.getString("status")), rs.getString("note"), rs.getString("requester"),
+                rs.getObject("requested_at", java.time.OffsetDateTime.class), rs.getString("decider"), rs.getObject("decided_at", java.time.OffsetDateTime.class), rs.getBoolean("own"))).list();
+    }
+
+    /** Confirmar é sempre de outra pessoa; desistir pode ser de quem pediu. */
+    @PostMapping("/erasures/{id}")
+    @PreAuthorize("hasAnyAuthority('PRIVACY_ERASE', 'PRIVACY_MANAGE')")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void decide(@PathVariable UUID id, @Valid @RequestBody Decision body) {
+        assertWholeCompany();
+        record Open(Subject kind, UUID[] subjects, UUID requestedBy) {}
+        var q = db.sql("select kind, subjects, requested_by from erasure_request where id = :id and status = 'OPEN' for update").param("id", id)
+                .query((rs, i) -> new Open(Subject.valueOf(rs.getString(1)), (UUID[]) rs.getArray(2).getArray(), rs.getObject(3, UUID.class))).optional().orElseThrow(ApiException::notFound);
+        boolean own = q.requestedBy().equals(Actor.require().userId());
+        if (body.approved() && own) throw ApiException.conflict("O pedido é seu: outra pessoa precisa confirmar.");
+        if (!own && !Actor.require().can(Permission.PRIVACY_ERASE)) throw ApiException.forbidden("O seu perfil não confirma eliminações.");
+        if (!body.approved() && !own && text(body.note()).isEmpty()) throw ApiException.invalid("Explique por que está recusando.");
+        if (body.approved()) {
+            assertErasable(q.kind(), q.subjects());
+            erase(q.kind(), q.subjects());
+        }
+        db.sql("update erasure_request set status = :status, note = :note, decided_by = ctx_user(), decided_at = now() where id = :id")
+                .param("status", body.approved() ? "DONE" : "REFUSED").param("note", text(body.note())).param("id", id).update();
+        notifications.send(List.of(q.requestedBy()), false, body.approved() ? "Eliminação confirmada" : "Eliminação recusada", "/administracao/privacidade");
+        audit.record(body.approved() ? "ERASURE_CONFIRMED" : "ERASURE_REFUSED", "ERASURE", id, Map.of("kind", q.kind(), "count", q.subjects().length));
+    }
+
+    /** Só vale para quem está na lista de prazo encerrado. É conferido ao pedir, ao confirmar e, para colaboradores, de novo no banco. */
+    private void assertErasable(Subject kind, UUID[] ids) {
+        String due = kind == Subject.PEOPLE ? "select employee_id as id from employee_retention where expires_on <= brazil_today()" : CANDIDATES;
+        if (db.sql("select count(*) from (" + due + ") x where id = any(:ids)").param("ids", ids).query(Long.class).single() != ids.length)
             throw ApiException.conflict("Alguém desta lista ainda está no prazo de guarda. Atualize a página e confira.");
+        if (kind == Subject.PEOPLE && db.sql("select exists (select 1 from privacy_request where employee_id = any(:ids) and status = 'OPEN')").param("ids", ids).query(Boolean.class).single())
+            throw ApiException.conflict("Há um pedido de titular em aberto de alguém desta lista. Responda ao pedido antes: depois não haverá mais o que entregar.");
+    }
+
+    private void erase(Subject kind, UUID[] ids) {
+        if (kind == Subject.PEOPLE) hub.anonymize(List.of(ids));
         for (var id : ids) {
-            db.sql("select erase_candidate(:id)").param("id", id).query().listOfRows();
-            audit.record("CANDIDATE_DELETED", "CANDIDATE", id, Map.of());
+            if (kind == Subject.CANDIDATES) db.sql("select erase_candidate(:id)").param("id", id).query().listOfRows();
+            audit.record(kind == Subject.PEOPLE ? "PERSON_ANONYMIZED" : "CANDIDATE_DELETED", kind == Subject.PEOPLE ? "PERSON" : "CANDIDATE", id, Map.of());
         }
     }
 

@@ -46,7 +46,8 @@ class PrivacyTest extends IntegrationTest {
         assertThat(id(due.get("people").get(0))).isEqualTo(lia);
         c.post("/api/privacy/people/anonymize", Map.of("ids", List.of(lia, rui))).expect(409);
         assertThat(c.get("/api/people/" + lia).get("fullName").asString()).as("tudo ou nada").isEqualTo("Lia Dias");
-        c.post("/api/privacy/people/anonymize", Map.of("ids", List.of(lia))).expect(204);
+        alone(c);
+        c.post("/api/privacy/people/anonymize", Map.of("ids", List.of(lia))).expect(200);
 
         var after = c.get("/api/people/" + lia);
         assertThat(after.toString()).contains("Pessoa anonimizada", "TI").doesNotContain("Lia", "MAT-778", "91234", "Pedido de");
@@ -61,6 +62,43 @@ class PrivacyTest extends IntegrationTest {
         c.post("/api/privacy/people/anonymize", Map.of("ids", List.of(lia))).expect(409);
         // O CPF ficou livre: a pessoa pode voltar como um cadastro novo.
         c.person(manual, Map.of("FULL_NAME", "Lia Dias", "CPF", "529.982.247-25"));
+    }
+
+    /** Empresa em que uma pessoa só pode eliminar. */
+    private static void alone(Client c) {
+        c.put("/api/company/settings", Map.of("calculateDeadlines", true, "trialFirstDays", 45, "trialTotalDays", 90, "blockSelfApproval", true, "retentionEmployeeYears", 5, "retentionCandidateMonths", 12, "confirmErasure", false)).expect(204);
+    }
+
+    @Test
+    void eliminarPedeUmaSegundaPessoaEOAuditorSoAcompanha() {
+        var c = newCompany();
+        UUID manual = c.source("Cadastro manual"), lia = c.person(manual, left("Lia Dias", TODAY.minusYears(6)));
+        var ids = Map.of("ids", List.of(lia));
+        c.post("/api/privacy/people/anonymize", ids).expect(409); // não há quem confirme
+        var dpo = newUser(c, Map.of("roleId", c.role("Encarregado de dados"), "name", "Dora"));
+        var auditor = newUser(c, Map.of("roleId", c.role("Auditor"), "name", "Alex"));
+        assertThat(c.post("/api/privacy/people/anonymize", ids).expect(200).body().get("waiting").asBoolean()).isTrue();
+        c.post("/api/privacy/people/anonymize", ids).expect(409); // já espera
+        assertThat(c.get("/api/people/" + lia).get("fullName").asString()).isEqualTo("Lia Dias");
+        assertThat(dpo.get("/api/notifications").toString()).contains("falta outra pessoa confirmar").doesNotContain("Lia");
+        assertThat(dpo.get("/api/privacy/retention").get("people").get(0).get("waiting").asBoolean()).isTrue();
+
+        var open = auditor.get("/api/privacy/erasures").get(0);
+        assertThat(open.get("names").toString()).contains("Lia Dias");
+        String path = "/api/privacy/erasures/" + id(open);
+        auditor.post(path, Map.of("approved", true)).expect(403);
+        auditor.post("/api/privacy/people/anonymize", ids).expect(403);
+        auditor.get("/api/privacy/requests");
+        c.post(path, Map.of("approved", true)).expect(409);
+        newCompany().post(path, Map.of("approved", false)).expect(404);
+        dpo.post(path, Map.of("approved", false)).expect(422);
+        dpo.post(path, Map.of("approved", false, "note", "Falta o aval do jurídico")).expect(204);
+        c.post("/api/privacy/people/anonymize", ids).expect(200);
+        path = "/api/privacy/erasures/" + id(c.get("/api/privacy/erasures").get(0));
+        dpo.post(path, Map.of("approved", true)).expect(204);
+        dpo.post(path, Map.of("approved", true)).expect(404);
+        assertThat(c.get("/api/people/" + lia).get("fullName").asString()).isEqualTo("Pessoa anonimizada");
+        assertThat(c.get("/api/privacy/erasures").toString()).contains("Dora", "aval").doesNotContain("Lia");
     }
 
     @Test
@@ -92,7 +130,8 @@ class PrivacyTest extends IntegrationTest {
         });
         assertThat(c.get("/api/privacy/retention").get("totalCandidates").asInt()).isEqualTo(1);
         c.post("/api/privacy/candidates/delete", Map.of("ids", List.of(old, recent))).expect(409);
-        c.post("/api/privacy/candidates/delete", Map.of("ids", List.of(old))).expect(204);
+        alone(c);
+        c.post("/api/privacy/candidates/delete", Map.of("ids", List.of(old))).expect(200);
         assertThat(c.get("/api/vacancies/" + vacancy).get("candidates")).hasSize(1);
     }
 
@@ -116,7 +155,7 @@ class PrivacyTest extends IntegrationTest {
         UUID it = c.structure("DEPARTMENTS", "TI");
         newUser(c, Map.of("roleId", c.role("RH"))).call("GET", "/api/privacy/requests", null).expect(403);
         newUser(c, Map.of("roleId", c.role("Administrador da empresa"), "departmentIds", List.of(it))).call("GET", "/api/privacy/retention", null).expect(403);
-        c.post("/api/roles", Map.of("name", "Encarregado", "permissions", List.of("PRIVACY_MANAGE", "PEOPLE_VIEW"))).expect(201);
+        c.post("/api/roles", Map.of("name", "Encarregado", "permissions", List.of("PRIVACY_VIEW", "PRIVACY_MANAGE", "PEOPLE_VIEW"))).expect(201);
         newUser(c, Map.of("roleId", c.role("Encarregado"))).post("/api/privacy/people/" + lia + "/export", null).expect(403);
     }
 }

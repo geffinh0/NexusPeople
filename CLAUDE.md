@@ -18,7 +18,7 @@ Escopo e fases: `docs/documento-mestre.md`. Desenvolver uma fase por vez. Comand
 - Automação: os fatos nascem de triggers do banco nas próprias tabelas (V6), nunca de chamadas espalhadas pelo código. Gatilho novo: trigger ou `companies_with_automation_work`, `Rule.Trigger` e `TRIGGER` em `Automations.tsx`.
 - Assistente: consulta nova entra em `AssistantTools`, chamando o endpoint existente (assim valem `@PreAuthorize` e o recorte). Nunca altera dados; devolve só o necessário, sem nome, CPF ou salário de colaborador. Atalhos vêm da consulta, não do modelo. O histórico enviado é só acrescentado, nunca reescrito.
 - Documento: conteúdo sempre pelo `Vault`; categoria restrita exige `DOCUMENTS_RESTRICTED`; acesso segue o de quem é dono (pessoa, processo ou candidato). Todo download é auditado.
-- Pessoa anonimizada (`anonymized_at`) não recebe dado novo. Tabela nova com dado pessoal entra na anonimização e na exportação de `PrivacyController`. Nada é apagado sem confirmação de alguém.
+- Pessoa anonimizada (`anonymized_at`) não recebe dado novo. Tabela nova com dado pessoal entra na anonimização e na exportação de `PrivacyController`. Eliminação passa por `erasure_request`: quem pede não confirma.
 - Quem fez o pedido não o aprova (`block_self_approval`), nem o que a própria automação iniciou; vale para qualquer aprovação nova. Decidir exige `APPROVALS_DECIDE` (`TaskService.assertApprover`).
 - Prazo de etapa contado da admissão ou do desligamento (`due_anchor`) é refeito por trigger quando a data muda; alterado à mão, deixa de acompanhar.
 - Quem pede não abre as etapas: conversa e decisão chegam a essa pessoa pelo processo (`process_comment`, `decisions`).

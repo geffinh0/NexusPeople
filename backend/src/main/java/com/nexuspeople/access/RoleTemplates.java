@@ -26,7 +26,9 @@ public class RoleTemplates {
             new Template("Gestor", "Consulta à equipe. Combine com restrição por departamento ou unidade.", EnumSet.of(PEOPLE_VIEW, TASKS_USE, APPROVALS_DECIDE, ASSISTANT_USE)),
             new Template("Analista", "Alimentação e atualização de cadastros.", EnumSet.of(PEOPLE_VIEW, PEOPLE_EDIT, SOURCES_VIEW, TASKS_USE)),
             new Template("Auditor", "Consulta geral e trilha de auditoria.",
-                    EnumSet.of(PEOPLE_VIEW, SOURCES_VIEW, USERS_VIEW, AUDIT_VIEW)),
+                    EnumSet.of(PEOPLE_VIEW, SOURCES_VIEW, USERS_VIEW, AUDIT_VIEW, PRIVACY_VIEW)),
+            new Template("Encarregado de dados", "Pedidos de titulares, prazos de guarda e auditoria (LGPD).",
+                    EnumSet.of(PEOPLE_VIEW, PEOPLE_SENSITIVE, TASKS_USE, AUDIT_VIEW, PRIVACY_VIEW, PRIVACY_MANAGE, PRIVACY_ERASE)),
             new Template("Diretoria", "Números, relatórios e custo total, sem CPF nem salário de ninguém.",
                     EnumSet.of(PEOPLE_VIEW, PAYROLL_TOTALS, REPORTS_EXPORT, TASKS_USE, APPROVALS_DECIDE, ASSISTANT_USE)),
             new Template("Consulta", "Somente leitura de colaboradores.", EnumSet.of(PEOPLE_VIEW)));

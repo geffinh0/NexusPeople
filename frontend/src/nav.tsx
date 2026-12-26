@@ -7,7 +7,7 @@ export interface Area { to: string; label: string; icon: LucideIcon; match: RegE
 
 export const ADMIN: [string, string, Permission][] = [
   ['usuarios', 'Usuários', 'USERS_VIEW'], ['perfis', 'Perfis de acesso', 'USERS_VIEW'],
-  ['estrutura', 'Estrutura', 'ORG_MANAGE'], ['empresa', 'Empresa', 'COMPANY_MANAGE'], ['privacidade', 'Privacidade', 'PRIVACY_MANAGE'], ['auditoria', 'Auditoria', 'AUDIT_VIEW'],
+  ['estrutura', 'Estrutura', 'ORG_MANAGE'], ['empresa', 'Empresa', 'COMPANY_MANAGE'], ['privacidade', 'Privacidade', 'PRIVACY_VIEW'], ['auditoria', 'Auditoria', 'AUDIT_VIEW'],
 ]
 
 export function useAreas(): { work: Area[]; system: Area[] } {
