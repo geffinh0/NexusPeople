@@ -210,8 +210,8 @@ form.panel > h2:not(:first-child) { margin-top: 26px; }
 .part > div > * { width: 100%; }
 
 .part fieldset { margin: 0; min-width: 0; display: grid; gap: 14px; justify-items: start; }
-.part fieldset > * { width: 100%; }
-.part > div > .btn, .part fieldset > .btn { width: auto; }
+.part fieldset > :not(.sr) { width: 100%; }
+.part > div > .btn, .part fieldset > .btn.btn { width: auto; }
 .ideas { display: grid; gap: 6px; margin-top: 10px; }
 
 /* Tarefas */
