@@ -3,6 +3,7 @@ package com.nexuspeople.automation;
 import com.nexuspeople.access.ActAs;
 import com.nexuspeople.access.Actor;
 import com.nexuspeople.access.Permission;
+import com.nexuspeople.datahub.PeopleFilter;
 import com.nexuspeople.operations.Notifications;
 import com.nexuspeople.operations.ProcessController;
 import com.nexuspeople.operations.TaskService;
@@ -131,7 +132,7 @@ public class AutomationService {
         var c = a.config();
         return new HashSet<>(db.sql("select id from employee where id = any(:ids)" + (c.department() == null ? "" : " and department_id = :department")
                         + (c.unit() == null ? "" : " and unit_id = :unit") + (c.position() == null ? "" : " and job_position_id = :position")
-                        + (c.status() == null || c.status().isBlank() ? "" : " and status = :status"))
+                        + (c.status() == null || c.status().isBlank() ? "" : " and " + PeopleFilter.SITUATION.replace("e.", "employee.") + " = :status"))
                 .param("ids", events.stream().map(Event::subjectId).distinct().toArray(UUID[]::new)).param("department", c.department()).param("unit", c.unit())
                 .param("position", c.position()).param("status", c.status()).query(UUID.class).list());
     }
@@ -173,24 +174,32 @@ public class AutomationService {
                 String origin = "Criada pela automação " + a.name() + ".";
                 String description = action.description() == null || action.description().isBlank() ? origin : action.description().trim() + "\n\n" + origin;
                 tasks.create(new TaskService.Draft(action.text(), description, action.priority() == null ? TaskService.Priority.NORMAL : action.priority(),
-                        LocalDate.now(BRAZIL).plusDays(action.days()), null, action.assigneeId(), List.of(), List.of(), subject.employeeId(), false), null, null);
+                        db.sql("select to_business_day(brazil_today() + :days, 1)").param("days", action.days()).query(LocalDate.class).single(), null, action.assigneeId(), List.of(), List.of(), subject.employeeId(), false), null, null);
                 yield "Tarefa criada.";
             }
             case START_PROCESS -> {
-                processes.start(new ProcessController.Start(action.templateId(), null, subject.employeeId(), action.assigneeId(), null, Map.of()));
+                if (processes.alreadyOpen(action.templateId(), subject.employeeId())) yield "Já havia um processo igual em andamento para a pessoa.";
+                processes.start(new ProcessController.Start(action.templateId(), a.trigger() == Rule.Trigger.MONTHLY ? monthly(action.templateId()) : null,
+                        subject.employeeId(), action.assigneeId(), null, Map.of(), false));
                 yield "Processo iniciado.";
             }
             case NOTIFY -> {
-                notifications.send(action.users(), true, action.text(), subject.link());
+                notifications.send(action.users(), true, action.text(), subject.link(), subject.employeeId());
                 yield "Aviso enviado.";
             }
         };
+    }
+
+    /** "Fechamento de folha 12/2026", para distinguir um mês do outro. */
+    private String monthly(UUID template) {
+        return db.sql("select name || to_char(brazil_today(), ' MM/YYYY') from process_template where id = :id").param("id", template).query(String.class).optional().orElse(null);
     }
 
     private Subject subject(Rule.Trigger trigger, UUID id) {
         return switch (trigger) {
             case EMPLOYEE_CREATED, EMPLOYEE_CHANGED, EMPLOYEE_DATE -> new Subject(id, "/pessoas/" + id);
             case IMPORT_DONE -> new Subject(null, "/integracoes/importacoes/" + id);
+            case MONTHLY -> new Subject(null, "/tarefas");
             case CONNECTOR_FAILED -> new Subject(null, "/integracoes/conexao/" + id);
             case TASK_OVERDUE -> new Subject(employeeOf("task", id), "/tarefas/" + id);
             case PROCESS_FINISHED -> new Subject(employeeOf("process", id), "/processos/" + id);

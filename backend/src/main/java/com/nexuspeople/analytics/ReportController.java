@@ -3,7 +3,11 @@ package com.nexuspeople.analytics;
 import com.nexuspeople.datahub.PeopleFilter;
 import com.nexuspeople.shared.ApiException;
 import com.nexuspeople.shared.Audit;
+import com.nexuspeople.shared.Csv;
 import jakarta.validation.Valid;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.http.HttpStatus;
+import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import org.dhatim.fastexcel.Workbook;
 import org.springframework.http.ContentDisposition;
@@ -65,6 +69,7 @@ public class ReportController {
     public record Definition(@Size(max = 20) List<Column> columns, @Size(max = 3) List<Column> groupBy, PeopleFilter filter) {}
     record Option(Column id, String label, boolean groupable) {}
     record Result(List<String> headers, List<List<Object>> rows, long total) {}
+    record Printed(@NotBlank @Size(max = 200) String title) {}
     enum Format { CSV, XLSX }
 
     private final JdbcClient db;
@@ -95,6 +100,12 @@ public class ReportController {
         return ResponseEntity.ok().header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment().filename(name).build().toString())
                 .contentType(MediaType.APPLICATION_OCTET_STREAM).body(format == Format.CSV ? csv(result) : xlsx(result));
     }
+
+    /** A tela avisa quando imprime ou salva em PDF, para que a saída de dados também fique registrada. */
+    @PostMapping("/printed")
+    @PreAuthorize("hasAuthority('PEOPLE_VIEW')")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void printed(@Valid @RequestBody Printed body) { audit.record("REPORT_PRINTED", "REPORT", null, Map.of("name", body.title())); }
 
     /** Os nomes dos filtros usados, sem os textos procurados: a busca pode conter um nome ou CPF. */
     private static String describe(PeopleFilter filter) {
@@ -137,16 +148,9 @@ public class ReportController {
 
     private static byte[] csv(Result result) {
         var out = new StringBuilder("\uFEFF"); // para o Excel reconhecer os acentos
-        out.append(result.headers().stream().map(ReportController::cell).collect(Collectors.joining(";"))).append("\r\n");
-        for (var row : result.rows()) out.append(row.stream().map(ReportController::cell).collect(Collectors.joining(";"))).append("\r\n");
+        out.append(Csv.line(result.headers()));
+        for (var row : result.rows()) out.append(Csv.line(row));
         return out.toString().getBytes(StandardCharsets.UTF_8);
-    }
-
-    /** O apóstrofo impede que o Excel execute como fórmula um texto vindo de fora. */
-    private static String cell(Object value) {
-        String text = value == null ? "" : value instanceof LocalDate d ? "%02d/%02d/%d".formatted(d.getDayOfMonth(), d.getMonthValue(), d.getYear()) : value.toString();
-        if (!text.isEmpty() && "=+-@\t\r".indexOf(text.charAt(0)) >= 0) text = "'" + text;
-        return "\"" + text.replace("\"", "\"\"") + "\"";
     }
 
     private static byte[] xlsx(Result result) throws IOException {

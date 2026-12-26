@@ -20,6 +20,7 @@ import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 @RestController
@@ -31,15 +32,18 @@ public class TaskController {
 
     /** @param employee nulo também quando quem consulta não pode ver o colaborador */
     record Row(UUID id, String title, String status, String priority, LocalDate dueOn, boolean overdue, boolean approval, String decision, boolean blocked,
-               UUID assigneeId, String assignee, UUID employeeId, String employee, UUID processId, String process, Integer step, int items, int itemsDone) {}
+               UUID assigneeId, String assignee, UUID employeeId, String employee, UUID processId, String process, Integer step, int items, int itemsDone, boolean canOpen) {}
     record Page(List<Row> items, long total) {}
     record Event(String kind, String body, String actor, OffsetDateTime createdAt) {}
     record Detail(Row task, String description, String recurrence, UUID createdBy, String creator, OffsetDateTime createdAt, List<UUID> participants,
-                  List<TaskService.Item> items, List<Event> events, boolean canEdit, boolean canWork, boolean canDecide) {}
+                  List<TaskService.Item> items, List<Event> events, boolean canEdit, boolean canWork, boolean canDecide, Context process) {}
+    /** O que quem trabalha em uma etapa precisa saber do processo. openBefore: etapas anteriores ainda abertas. */
+    record Context(String template, UUID startedBy, String starter, Map<String, String> fields, int hidden, List<String> openBefore) {}
+    record Load(UUID id, String name, long open, long overdue, long week) {}
     record Person(UUID id, String name) {}
     record Summary(long mine, long overdue, long today, long approvals, long processes) {}
     record Created(UUID id) {}
-    record StatusChange(@NotNull TaskService.Status status) {}
+    record StatusChange(@NotNull TaskService.Status status, boolean stop) {}
     record Decision(boolean approved, @Size(max = 2000) String comment) {}
     record Comment(@NotBlank(message = "Escreva o comentário.") @Size(max = 5000) String body) {}
 
@@ -57,7 +61,7 @@ public class TaskController {
         String seen = Actor.require().can(Permission.PEOPLE_VIEW) ? "true" + PeopleFilter.scope() : "false";
         return "select t.id, t.title, t.status, t.priority, t.due_on, " + OPEN + " and coalesce(t.due_on < (now() at time zone 'America/Sao_Paulo')::date, false) as overdue, t.approval, t.decision, "
                 + TaskService.BLOCKED + " as blocked, t.assignee_id, m.display_name as assignee, e.id as employee_id, e.full_name as employee, t.process_id, p.name as process, t.step,"
-                + " jsonb_array_length(t.items) as items, (select count(*) from jsonb_array_elements(t.items) i where (i->>'done')::boolean) as items_done"
+                + " jsonb_array_length(t.items) as items, (select count(*) from jsonb_array_elements(t.items) i where (i->>'done')::boolean) as items_done, " + TaskService.visible() + " as can_open"
                 + " from task t left join membership m on m.user_id = t.assignee_id left join process p on p.id = t.process_id left join employee e on e.id = t.employee_id and " + seen;
     }
 
@@ -118,6 +122,7 @@ public class TaskController {
         var events = db.sql("""
                 select e.kind, e.body, coalesce(m.display_name, 'Sistema') as actor, e.created_at from task_event e
                 left join membership m on m.user_id = e.actor_id where e.task_id = :id order by e.id""").param("id", id).query(Event.class).list();
+        var context = row.processId() == null ? null : context(row);
         var me = Actor.require();
         boolean manages = me.can(Permission.TASKS_MANAGE);
         return db.sql("""
@@ -127,10 +132,33 @@ public class TaskController {
             boolean responsible = me.userId().equals(row.assigneeId()), open = !row.status().equals("DONE") && !row.status().equals("CANCELLED");
             return new Detail(row, rs.getString("description"), rs.getString("recurrence"), creator, rs.getString("creator"), rs.getObject("created_at", OffsetDateTime.class),
                     Arrays.asList((UUID[]) rs.getArray("participants").getArray()), json.readValue(rs.getString("items"), new TypeReference<>() {}), events,
-                    open && (manages || me.userId().equals(creator)), row.decision() == null && (manages || responsible || me.userId().equals(creator)),
-                    open && row.approval() && responsible && !row.blocked());
+                    open && (manages || row.processId() == null && me.userId().equals(creator)),
+                    row.decision() == null && (manages || responsible || row.processId() == null && me.userId().equals(creator)),
+                    open && row.approval() && responsible && !row.blocked(), context);
         }).single();
     }
+
+    private Context context(Row task) {
+        var data = ProcessController.Data.of(db, json, task.processId());
+        var before = db.sql("select title from task where process_id = :process and step < :step and status not in ('DONE', 'CANCELLED') order by step")
+                .param("process", task.processId()).param("step", task.step()).query(String.class).list();
+        return new Context(data.template(), data.startedBy(), data.starter(), data.fields(), data.hidden(), before);
+    }
+
+    /** Quanto cada pessoa tem em aberto. */
+    @GetMapping("/workload")
+    @PreAuthorize("hasAuthority('TASKS_MANAGE')")
+    @Transactional(readOnly = true)
+    public List<Load> workload() {
+        return db.sql("select m.user_id as id, m.display_name as name, count(*) as open, count(*) filter (where t.due_on < brazil_today()) as overdue,"
+                + " count(*) filter (where t.due_on between brazil_today() and brazil_today() + 7) as week from task t join membership m on m.user_id = t.assignee_id where " + OPEN
+                + " group by 1, 2 order by overdue desc, open desc, lower(m.display_name)").query(Load.class).list();
+    }
+
+    @PostMapping("/{id}/items/{index}")
+    @PreAuthorize("hasAuthority('TASKS_USE')")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void check(@PathVariable UUID id, @PathVariable int index, @Valid @RequestBody TaskService.Item body) { tasks.check(id, index, body); }
 
     @PostMapping
     @PreAuthorize("hasAuthority('TASKS_USE')")
@@ -150,7 +178,7 @@ public class TaskController {
     @PostMapping("/{id}/status")
     @PreAuthorize("hasAuthority('TASKS_USE')")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void status(@PathVariable UUID id, @Valid @RequestBody StatusChange body) { tasks.status(id, body.status()); }
+    public void status(@PathVariable UUID id, @Valid @RequestBody StatusChange body) { tasks.status(id, body.status(), body.stop()); }
 
     @PostMapping("/{id}/decision")
     @PreAuthorize("hasAuthority('TASKS_USE')")

@@ -171,7 +171,7 @@ class AssistantTools {
     }
 
     private Object processes(JsonNode in, Trace trace) {
-        JsonNode list = json.valueToTree(processes.list(false, null));
+        JsonNode list = json.valueToTree(processes.list(false, null, false));
         trace.link("Ver processos", "/processos");
         return Map.of("total", list.size(), "items", pick(list, MAX_ITEMS, "name", "template", "steps", "done", "nextDue", "overdue"));
     }

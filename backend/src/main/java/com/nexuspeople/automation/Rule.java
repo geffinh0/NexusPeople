@@ -16,7 +16,7 @@ import java.util.UUID;
 record Rule(@NotBlank(message = "Dê um nome.") @Size(max = 120) String name, boolean active, @NotNull Trigger trigger, @NotNull @Valid Config config,
             @NotEmpty(message = "Inclua ao menos uma ação.") @Size(max = 5) List<@NotNull @Valid Action> actions) {
     enum Trigger {
-        EMPLOYEE_CREATED, EMPLOYEE_CHANGED, EMPLOYEE_DATE, IMPORT_DONE, CONNECTOR_FAILED, TASK_OVERDUE, PROCESS_FINISHED;
+        EMPLOYEE_CREATED, EMPLOYEE_CHANGED, EMPLOYEE_DATE, IMPORT_DONE, CONNECTOR_FAILED, TASK_OVERDUE, PROCESS_FINISHED, MONTHLY;
 
         boolean aboutEmployee() { return name().startsWith("EMPLOYEE_"); }
     }
@@ -25,7 +25,7 @@ record Rule(@NotBlank(message = "Dê um nome.") @Size(max = 120) String name, bo
 
     /**
      * @param field        campo que mudou (EMPLOYEE_CHANGED) ou data de referência (EMPLOYEE_DATE)
-     * @param days         EMPLOYEE_DATE: dias depois da data; negativo, antes
+     * @param days         EMPLOYEE_DATE: dias depois da data; negativo, antes. MONTHLY: qual dia útil do mês
      * @param onlyProblems IMPORT_DONE: só quando linhas ficaram de fora
      * @param result       PROCESS_FINISHED: DONE, REJECTED ou vazio para os dois
      */

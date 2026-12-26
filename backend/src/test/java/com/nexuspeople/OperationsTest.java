@@ -128,6 +128,100 @@ class OperationsTest extends IntegrationTest {
     }
 
     @Test
+    void aprovacaoNaoSePulaECampoRestritoSoApareceParaQuemDecide() {
+        var c = newCompany();
+        var approver = member(c, "Gestor");
+        var worker = member(c, "Analista");
+        var person = c.person(c.source("Cadastro manual"), Map.of("FULL_NAME", "Lia Dias"));
+        c.post("/api/process-templates", Map.of("name", "Promoção", "active", true,
+                "fields", List.of(Map.of("label", "Zona", "required", false), Map.of("label", "Novo salário", "required", true, "restricted", true)),
+                "steps", List.of(Map.of("title", "Avaliar", "days", 0, "approval", false, "assigneeId", me(worker)),
+                        Map.of("title", "Aprovar", "days", 1, "approval", true, "assigneeId", me(approver)),
+                        Map.of("title", "Registrar", "days", 2, "approval", false, "assigneeId", me(worker)),
+                        Map.of("title", "Arquivar", "days", 2, "approval", false, "assigneeId", me(approver))))).expect(201);
+        var start = new HashMap<String, Object>(Map.of("templateId", template(c, "Promoção"), "employeeId", person, "fields", Map.of("Zona", "Sul", "Novo salário", "7000")));
+        var id = id(c.post("/api/processes", start).expect(201).body());
+        c.post("/api/processes", start).expect(409);
+        start.put("repeat", true);
+        c.post("/api/processes/" + id(c.post("/api/processes", start).expect(201).body()) + "/cancel", null).expect(204);
+        assertThat(notices(worker)).contains("Processo cancelado: Promoção");
+
+        var steps = c.get("/api/processes/" + id).get("steps");
+        UUID evaluate = id(steps.get(0)), approve = id(steps.get(1));
+        assertThat(worker.get("/api/processes/" + id).toString()).contains("Sul").doesNotContain("7000");
+        assertThat(detail(worker, evaluate).toString()).doesNotContain("7000");
+        assertThat(detail(approver, approve).get("process").get("fields").toString()).as("na ordem do modelo").isEqualTo("{\"Zona\":\"Sul\",\"Novo salário\":\"7000\"}");
+        assertThat(detail(approver, approve).get("process").get("openBefore").toString()).contains("Avaliar");
+        assertThat(worker.get("/api/processes/" + id).get("steps").get(1).get("canOpen").asBoolean()).isFalse();
+
+        c.post("/api/tasks/" + approve + "/status", Map.of("status", "CANCELLED")).expect(422);
+        approver.post("/api/tasks/" + approve + "/decision", Map.of("approved", true)).expect(204);
+        assertThat(notices(worker)).contains("Promoção");
+        assertThat(notices(member(c, "Consulta"))).doesNotContain("Lia");
+    }
+
+    @Test
+    void pedidoAoRhVaiParaQuemOModeloDefine() {
+        var c = newCompany();
+        var asker = member(c, "Analista");
+        assertThat(asker.get("/api/requests")).isEmpty();
+        UUID vacation = template(c, "Férias");
+        asker.post("/api/requests", Map.of("templateId", vacation)).expect(422);
+        c.call("PUT", "/api/process-templates/" + vacation, Map.of("name", "Férias", "active", true, "requestAssigneeId", me(c),
+                "steps", List.of(Map.of("title", "Conferir", "days", 1, "approval", false), Map.of("title", "Aprovar", "days", 2, "approval", true)))).expect(204);
+        assertThat(asker.get("/api/requests")).hasSize(1);
+        var id = id(asker.post("/api/requests", Map.of("templateId", vacation)).expect(201).body());
+        var mine = asker.get("/api/processes/" + id);
+        assertThat(mine.get("steps").get(1).get("assigneeId").asString()).isEqualTo(me(c).toString());
+        asker.call("POST", "/api/tasks/" + id(mine.get("steps").get(0)) + "/status", Map.of("status", "DONE")).expect(404);
+        assertThat(asker.get("/api/processes?mine=true")).hasSize(1);
+        assertThat(notices(c)).contains("2 etapas são suas");
+    }
+
+    @Test
+    void prazosSeguemAAdmissaoECaemEmDiaUtil() {
+        var c = newCompany();
+        var person = c.person(c.source("Cadastro manual"), Map.of("FULL_NAME", "Lia", "HIRED_ON", "2027-02-01"));
+        c.post("/api/process-templates", Map.of("name", "Entrada", "active", true, "steps", List.of(
+                Map.of("title", "Exame", "days", -2, "approval", false, "anchor", "HIRED_ON"), Map.of("title", "Avaliação", "days", 5, "approval", false, "anchor", "HIRED_ON")))).expect(201);
+        var id = id(c.post("/api/processes", Map.of("templateId", template(c, "Entrada"), "startOn", "2027-01-04")).expect(201).body());
+        c.call("PUT", "/api/processes/" + id + "/employee", Map.of("employeeId", person)).expect(204);
+        assertThat(c.get("/api/processes/" + id).get("process").get("employee").asString()).isEqualTo("Lia");
+        var dated = id(c.post("/api/processes", Map.of("templateId", template(c, "Entrada"), "startOn", "2027-01-04", "employeeId", person, "repeat", true)).expect(201).body());
+        var steps = c.get("/api/processes/" + dated).get("steps");
+        assertThat(steps.get(0).get("dueOn").asString()).as("30/01 é sábado").isEqualTo("2027-01-29");
+        assertThat(steps.get(1).get("dueOn").asString()).as("06/02 é sábado").isEqualTo("2027-02-08");
+        assertThat(db.sql("select easter(2027)::text || business_day('2027-03-26')::text || nth_business_day('2027-01-15', 5)::text").query(String.class).single())
+                .isEqualTo("2027-03-28false2027-01-08");
+    }
+
+    @Test
+    void cancelarOcorrenciaNaoEncerraASerieESubtarefasNaoSeAtropelam() {
+        var c = newCompany();
+        var id = task(c, "Conferir", me(c), Map.of("dueOn", TODAY.toString(), "recurrence", "WEEKLY",
+                "items", List.of(Map.of("text", "a", "done", false), Map.of("text", "b", "done", false))));
+        c.post("/api/tasks/" + id + "/items/0", Map.of("text", "a", "done", true)).expect(204);
+        c.post("/api/tasks/" + id + "/items/1", Map.of("text", "b", "done", true)).expect(204);
+        c.post("/api/tasks/" + id + "/items/1", Map.of("text", "a", "done", true)).expect(409);
+        assertThat(detail(c, id).get("task").get("itemsDone").asInt()).isEqualTo(2);
+        c.post("/api/tasks/" + id + "/status", Map.of("status", "CANCELLED")).expect(204);
+        var next = c.get("/api/tasks").get("items");
+        assertThat(next).hasSize(1);
+        c.post("/api/tasks/" + id(next.get(0)) + "/status", Map.of("status", "CANCELLED", "stop", true)).expect(204);
+        assertThat(c.get("/api/tasks").get("total").asInt()).isZero();
+        assertThat(c.get("/api/tasks/workload")).isEmpty();
+    }
+
+    @Test
+    void processoSemNenhumaEtapaFeitaNaoContaComoConcluido() {
+        var c = newCompany();
+        c.post("/api/process-templates", Map.of("name", "Uma", "active", true, "steps", List.of(Map.of("title", "x", "days", 0, "approval", false)))).expect(201);
+        var id = id(c.post("/api/processes", Map.of("templateId", template(c, "Uma"))).expect(201).body());
+        c.post("/api/tasks/" + id(c.get("/api/processes/" + id).get("steps").get(0)) + "/status", Map.of("status", "CANCELLED")).expect(204);
+        assertThat(c.get("/api/processes/" + id).get("process").get("status").asString()).isEqualTo("CANCELLED");
+    }
+
+    @Test
     void modelosPadraoEIsolamento() {
         var c = newCompany();
         assertThat(c.get("/api/process-templates")).hasSize(6);

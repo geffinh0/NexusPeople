@@ -24,7 +24,8 @@ public class AutomationController {
     record View(UUID id, String name, boolean active, Rule.Trigger trigger, Rule.Config config, List<Rule.Action> actions, String responsible,
                 OffsetDateTime lastRunAt, String lastStatus, long runs) {}
     record Run(UUID id, String status, String message, OffsetDateTime createdAt, UUID subjectId) {}
-    record Created(UUID id) {}
+    /** @param past quantas pessoas já passaram desta data há pouco e, por isso, não serão tratadas */
+    record Saved(UUID id, long past) {}
 
     private final JdbcClient db;
     private final Audit audit;
@@ -60,18 +61,17 @@ public class AutomationController {
     @PostMapping
     @PreAuthorize("hasAuthority('AUTOMATIONS_MANAGE')")
     @ResponseStatus(HttpStatus.CREATED)
-    public Created create(@Valid @RequestBody Rule rule) {
-        return new Created(save("insert into automation (tenant_id, name, active, trigger, config, actions, run_as) values (ctx_tenant(), :name, :active, :trigger, "
-                + "cast(:config as jsonb), cast(:actions as jsonb), ctx_user()) returning id", null, rule));
+    public Saved create(@Valid @RequestBody Rule rule) {
+        return saved(save("insert into automation (tenant_id, name, active, trigger, config, actions, run_as) values (ctx_tenant(), :name, :active, :trigger, "
+                + "cast(:config as jsonb), cast(:actions as jsonb), ctx_user()) returning id", null, rule), rule);
     }
 
     /** Quem salva passa a ser a pessoa em nome de quem a automação age. */
     @PutMapping("/{id}")
     @PreAuthorize("hasAuthority('AUTOMATIONS_MANAGE')")
-    @ResponseStatus(HttpStatus.NO_CONTENT)
-    public void update(@PathVariable UUID id, @Valid @RequestBody Rule rule) {
-        save("update automation set name = :name, active = :active, trigger = :trigger, config = cast(:config as jsonb), actions = cast(:actions as jsonb), "
-                + "run_as = ctx_user(), updated_at = now() where id = :id returning id", id, rule);
+    public Saved update(@PathVariable UUID id, @Valid @RequestBody Rule rule) {
+        return saved(save("update automation set name = :name, active = :active, trigger = :trigger, config = cast(:config as jsonb), actions = cast(:actions as jsonb), "
+                + "run_as = ctx_user(), updated_at = now() where id = :id returning id", id, rule), rule);
     }
 
     @DeleteMapping("/{id}")
@@ -81,6 +81,23 @@ public class AutomationController {
         AutomationService.assertMayManage();
         String name = db.sql("delete from automation where id = :id returning name").param("id", id).query(String.class).optional().orElseThrow(ApiException::notFound);
         audit.record("AUTOMATION_DELETED", "AUTOMATION", id, Map.of("name", name));
+    }
+
+    /** Uma automação só olha para a frente. Quem a cria precisa saber que os casos recentes ficaram para trás. */
+    private Saved saved(UUID id, Rule rule) {
+        if (rule.trigger() != Rule.Trigger.EMPLOYEE_DATE || !rule.active()) return new Saved(id, 0);
+        return new Saved(id, db.sql("select count(*) from employee e where employee_date(e.id, :field) + :days between brazil_today() - 60 and brazil_today() - 1")
+                .param("field", rule.config().field()).param("days", rule.config().days()).query(Long.class).single());
+    }
+
+    /** Tenta de novo o que falhou, depois de resolvida a causa. */
+    @PostMapping("/runs/{run}/retry")
+    @PreAuthorize("hasAuthority('AUTOMATIONS_MANAGE')")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void retry(@PathVariable UUID run) {
+        AutomationService.assertMayManage();
+        if (db.sql("update automation_run set status = 'PENDING', message = null, finished_at = null where id = :id and status = 'FAILED'").param("id", run).update() == 0)
+            throw ApiException.conflict("Só é possível repetir uma execução que falhou.");
     }
 
     private UUID save(String sql, UUID id, Rule rule) {
@@ -98,10 +115,11 @@ public class AutomationController {
         String field = rule.config().field();
         var allowed = switch (rule.trigger()) {
             case EMPLOYEE_CHANGED -> Set.of("STATUS", "DEPARTMENT", "UNIT", "POSITION");
-            case EMPLOYEE_DATE -> Set.of("HIRED_ON", "TERMINATED_ON");
+            case EMPLOYEE_DATE -> Set.of("HIRED_ON", "TERMINATED_ON", "TRIAL_ENDS_ON", "VACATION_LIMIT", "VACATION_STARTS_ON", "MEDICAL_EXAM_DUE", "LEAVE_ENDS_ON");
             default -> null;
         };
         if (allowed != null && (field == null || !allowed.contains(field))) throw ApiException.invalid("Complete o gatilho.");
+        if (rule.trigger() == Rule.Trigger.MONTHLY && (rule.config().days() < 1 || rule.config().days() > 20)) throw ApiException.invalid("Escolha do 1º ao 20º dia útil do mês.");
         for (var a : rule.actions()) {
             if (a.type() != Rule.Type.START_PROCESS && (a.text() == null || a.text().isBlank())) throw ApiException.invalid("Escreva o texto de cada tarefa e aviso.");
             if (a.type() == Rule.Type.NOTIFY && a.users().isEmpty()) throw ApiException.invalid("Escolha quem recebe o aviso.");

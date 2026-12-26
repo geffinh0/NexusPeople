@@ -41,7 +41,7 @@ class AutomationTest extends IntegrationTest {
         assertThat(tasks(c)).hasSize(1);
         var task = tasks(c).get(0);
         assertThat(task.get("employeeId").asString()).isEqualTo(ana.toString());
-        assertThat(task.get("dueOn").asString()).isEqualTo(TODAY.plusDays(2).toString());
+        assertThat(task.get("dueOn").asString()).isEqualTo(db.sql("select to_business_day(brazil_today() + 2, 1)::text").query(String.class).single());
         assertThat(runs(c, id)).hasSize(1);
         assertThat(runs(c, id).get(0).get("status").asString()).isEqualTo("DONE");
     }
@@ -73,9 +73,54 @@ class AutomationTest extends IntegrationTest {
         automations.run();
         automations.run();
         assertThat(tasks(c)).hasSize(1);
-        c.call("PUT", "/api/automations/" + id, rule("EMPLOYEE_DATE", Map.of("field", "HIRED_ON", "days", 45), newTask("Avaliar"))).expect(204);
+        c.call("PUT", "/api/automations/" + id, rule("EMPLOYEE_DATE", Map.of("field", "HIRED_ON", "days", 45), newTask("Avaliar"))).expect(200);
         automations.run();
         assertThat(tasks(c)).as("editar não repete").hasSize(1);
+    }
+
+    @Test
+    void prazoDoCadastroDisparaEAvisaQuemJaPassou() {
+        var c = newCompany();
+        var manual = c.source("Cadastro manual");
+        c.person(manual, Map.of("FULL_NAME", "Ana", "MEDICAL_EXAM_DUE", TODAY.plusDays(30).toString()));
+        c.person(manual, Map.of("FULL_NAME", "Beto", "MEDICAL_EXAM_DUE", TODAY.plusDays(10).toString()));
+        var saved = c.post("/api/automations", rule("EMPLOYEE_DATE", Map.of("field", "MEDICAL_EXAM_DUE", "days", -30), newTask("Agendar exame"))).expect(201).body();
+        assertThat(saved.get("past").asInt()).isEqualTo(1);
+        automations.run();
+        assertThat(tasks(c)).hasSize(1);
+        assertThat(tasks(c).get(0).get("employee").asString()).isEqualTo("Ana");
+        assertThat(c.get("/api/audit?action=TASK_CREATED").get(0).get("actorName").asString()).endsWith("(automático)");
+    }
+
+    @Test
+    void todoMesIniciaOProcessoEFalhaPodeSerRepetida() {
+        var c = newCompany();
+        int nth = db.sql("select count(*) from generate_series(date_trunc('month', brazil_today()), brazil_today(), interval '1 day') d where business_day(d::date)").query(Integer.class).single();
+        boolean business = db.sql("select business_day(brazil_today())").query(Boolean.class).single();
+        UUID template = null;
+        for (var t : c.get("/api/process-templates")) if (t.get("name").asString().equals("Fechamento de folha")) template = id(t);
+        c.post("/api/automations", rule("MONTHLY", Map.of("days", 0), newTask("x"))).expect(422);
+        if (business && nth <= 20) {
+            create(c, rule("MONTHLY", Map.of("days", nth), Map.of("type", "START_PROCESS", "templateId", template)));
+            automations.run();
+            automations.run();
+            assertThat(c.get("/api/processes")).hasSize(1);
+            assertThat(c.get("/api/processes").get(0).get("name").asString()).startsWith("Fechamento de folha ");
+        }
+        var id = create(c, rule("EMPLOYEE_CREATED", Map.of(), Map.of("type", "START_PROCESS", "templateId", template)));
+        var body = new HashMap<String, Object>(Map.of("name", "Fechamento de folha", "active", false, "steps", List.of(Map.of("title", "x", "days", 0, "approval", false))));
+        c.call("PUT", "/api/process-templates/" + template, body).expect(204);
+        c.person(c.source("Cadastro manual"), Map.of("FULL_NAME", "Ana"));
+        automations.run();
+        assertThat(runs(c, id).get(0).get("status").asString()).isEqualTo("FAILED");
+        body.put("active", true);
+        body.put("fields", List.of(Map.of("label", "Mês", "required", true)));
+        c.call("PUT", "/api/process-templates/" + template, body).expect(409);
+        body.remove("fields");
+        c.call("PUT", "/api/process-templates/" + template, body).expect(204);
+        c.post("/api/automations/runs/" + id(runs(c, id).get(0)) + "/retry", null).expect(204);
+        automations.run();
+        assertThat(runs(c, id).get(0).get("status").asString()).isEqualTo("DONE");
     }
 
     @Test

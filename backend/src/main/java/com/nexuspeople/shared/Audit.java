@@ -33,7 +33,8 @@ public class Audit {
     public void record(String action, String entityType, UUID entityId, Map<String, ?> detail) {
         var actor = Actor.current();
         write(actor.map(Actor::tenantId).orElse(null), actor.map(Actor::userId).orElse(null),
-                actor.map(Actor::name).orElse(null), action, entityType, entityId, detail);
+                // Uma rotina age com o acesso da pessoa, mas não é ela.
+                actor.map(a -> Actor.isRoutine() ? a.name() + " (automático)" : a.name()).orElse(null), action, entityType, entityId, detail);
     }
 
     @Transactional(propagation = Propagation.MANDATORY)

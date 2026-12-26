@@ -1,6 +1,8 @@
 package com.nexuspeople.operations;
 
 import com.nexuspeople.access.Actor;
+import com.nexuspeople.access.Permission;
+import com.nexuspeople.datahub.PeopleFilter;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -19,7 +21,8 @@ import java.util.UUID;
 @RequestMapping("/api/notifications")
 @Transactional
 public class Notifications {
-    record View(long id, String text, String link, OffsetDateTime createdAt, boolean read) {}
+    /** @param employee nulo também quando quem lê não pode ver o colaborador */
+    record View(long id, String text, String employee, String link, OffsetDateTime createdAt, boolean read) {}
     record Inbox(List<View> items, long unread) {}
 
     private final JdbcClient db;
@@ -30,7 +33,9 @@ public class Notifications {
     @PreAuthorize("hasAuthority('MEMBER')")
     @Transactional(readOnly = true)
     public Inbox inbox() {
-        var items = db.sql("select id, text, link, created_at, read_at is not null as read from notification where user_id = ctx_user() order by id desc limit 50")
+        var items = db.sql("select n.id, n.text, e.full_name as employee, n.link, n.created_at, n.read_at is not null as read from notification n"
+                        + " left join employee e on e.id = n.employee_id and " + (Actor.require().can(Permission.PEOPLE_VIEW) ? "true" + PeopleFilter.scope() : "false")
+                        + " where n.user_id = ctx_user() order by n.id desc limit 50").params(PeopleFilter.scopeParams())
                 .query(View.class).list();
         return new Inbox(items, db.sql("select count(*) from notification where user_id = ctx_user() and read_at is null").query(Long.class).single());
     }
@@ -47,17 +52,24 @@ public class Notifications {
     public void send(Collection<UUID> users, String text, String link) { send(users, false, text, link); }
 
     /** @param self rotinas automáticas avisam também a pessoa em nome de quem rodam */
-    public void send(Collection<UUID> users, boolean self, String text, String link) {
+    public void send(Collection<UUID> users, boolean self, String text, String link) { send(users, self, text, link, null); }
+
+    /** @param employee de quem se trata; o nome nunca vai no texto, porque nem todos podem vê-lo */
+    public void send(Collection<UUID> users, boolean self, String text, String link, UUID employee) {
         UUID me = self ? null : Actor.current().map(Actor::userId).orElse(null);
         var targets = users.stream().filter(Objects::nonNull).filter(u -> !u.equals(me)).distinct().toArray(UUID[]::new);
         if (targets.length == 0) return;
-        db.sql("insert into notification (tenant_id, user_id, text, link) select ctx_tenant(), u, :text, :link from unnest(:users) u")
+        db.sql("insert into notification (tenant_id, user_id, text, link, employee_id) select ctx_tenant(), u, :text, :link, :employee from unnest(:users) u")
+                .param("employee", employee, java.sql.Types.OTHER)
                 .param("text", text).param("link", link).param("users", targets).update();
     }
 
     /** @param key o aviso com a mesma chave não se repete para a mesma pessoa */
-    public void sendOnce(UUID user, String key, String text, String link) {
-        db.sql("insert into notification (tenant_id, user_id, text, link, dedupe) values (ctx_tenant(), :user, :text, :link, :key) on conflict do nothing")
+    public void sendOnce(UUID user, String key, String text, String link) { sendOnce(user, key, text, link, null); }
+
+    public void sendOnce(UUID user, String key, String text, String link, UUID employee) {
+        db.sql("insert into notification (tenant_id, user_id, text, link, dedupe, employee_id) values (ctx_tenant(), :user, :text, :link, :key, :employee) on conflict do nothing")
+                .param("employee", employee, java.sql.Types.OTHER)
                 .param("user", user).param("text", text).param("link", link).param("key", key).update();
     }
 

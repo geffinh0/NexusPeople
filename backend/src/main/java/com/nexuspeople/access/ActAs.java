@@ -18,7 +18,9 @@ public class ActAs {
         var actor = sessions.actor(userId, tenantId)
                 .orElseThrow(() -> ApiException.forbidden("Quem configurou isto não tem mais acesso à empresa."));
         var context = SecurityContextHolder.createEmptyContext();
-        context.setAuthentication(UsernamePasswordAuthenticationToken.authenticated(actor, null, actor.authorities()));
+        var authentication = UsernamePasswordAuthenticationToken.authenticated(actor, null, actor.authorities());
+        authentication.setDetails(Actor.ROUTINE);
+        context.setAuthentication(authentication);
         var previous = SecurityContextHolder.getContext();
         SecurityContextHolder.setContext(context);
         try {
